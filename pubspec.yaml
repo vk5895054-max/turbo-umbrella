@@ -1,0 +1,32 @@
+name: companyconstructionandsitemanagement
+description: "Infyle Company & Site Management Portal (GetX)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  get: ^4.6.6
+  dio: ^5.7.0
+  flutter_secure_storage: ^9.2.4
+  hugeicons: ^1.1.5
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo_company.png
+    - assets/company_bg.jpg
+    - assets/manager/applicants.png
+    - assets/manager/companyProj.png
+    - assets/manager/jobpost.png
+    - assets/manager/supervisor.png

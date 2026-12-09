@@ -1,0 +1,490 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:get/get.dart';
+
+import '../../core/api/api_client.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/utils/api_error_parser.dart';
+import '../../data/repositories/company_repository.dart';
+import '../profile/company_profile_form_view.dart';
+import '../tenders/company_home_view.dart';
+import 'company_login_view.dart';
+
+class AuthController extends GetxController {
+  final CompanyRepository _repo = CompanyRepository();
+  static const _storage = FlutterSecureStorage();
+
+  // ---- Login state ----
+  final loginPhoneCtrl = TextEditingController();
+  final loginOtpCtrl = TextEditingController();
+  final loginOtpSent = false.obs;
+  final loginLoading = false.obs;
+  final loginError = RxnString();
+  final loginResendSeconds = 0.obs;
+  Timer? _loginTimer;
+
+  // ---- Signup 3-step state (Phone -> OTP -> Password -> Details) ----
+  final signupStep = 0.obs; // 0: Name+Phone, 1: Verify Phone OTP, 2: Set Password
+  final regNameCtrl = TextEditingController();
+  final regPhoneCtrl = TextEditingController();
+  final regOtpCtrl = TextEditingController();
+  final regPassCtrl = TextEditingController();
+  final regConfirmPassCtrl = TextEditingController();
+
+  final obscurePass = true.obs;
+  final obscureConfirm = true.obs;
+  final regLoading = false.obs;
+  final regVerifyingOtp = false.obs;
+  final regError = RxnString();
+  final isConflictPhone = false.obs;
+  final regResendSeconds = 0.obs;
+  Timer? _regTimer;
+  String? _signupToken;
+
+  // Password validation flags
+  final hasMinLength = false.obs;
+  final hasUppercase = false.obs;
+  final hasLowercase = false.obs;
+  final hasDigit = false.obs;
+  final hasSpecialChar = false.obs;
+
+  @override
+  void onInit() {
+    super.onInit();
+    regPassCtrl.addListener(_evaluatePassword);
+    regOtpCtrl.addListener(() {
+      final otp = regOtpCtrl.text.trim();
+      if (otp.length == 6 &&
+          signupStep.value == 1 &&
+          !regLoading.value &&
+          !regVerifyingOtp.value) {
+        verifySignupOtp();
+      }
+    });
+  }
+
+  @override
+  void onClose() {
+    _loginTimer?.cancel();
+    _regTimer?.cancel();
+    loginPhoneCtrl.dispose();
+    loginOtpCtrl.dispose();
+    regNameCtrl.dispose();
+    regPhoneCtrl.dispose();
+    regOtpCtrl.dispose();
+    regPassCtrl.dispose();
+    regConfirmPassCtrl.dispose();
+    super.onClose();
+  }
+
+  static String normalizePhone(String raw) {
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 12 && digits.startsWith('91')) {
+      digits = digits.substring(2);
+    } else if (digits.length == 11 && digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    return digits;
+  }
+
+  static String? validateIndianPhone(String? value) {
+    final digits = normalizePhone(value ?? '');
+    if (digits.isEmpty) return 'Mobile number is required';
+    if (digits.length != 10) return 'Enter a valid 10-digit mobile number';
+    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(digits)) {
+      return 'Mobile number must start with 6, 7, 8, or 9';
+    }
+    return null;
+  }
+
+  void _evaluatePassword() {
+    final text = regPassCtrl.text;
+    hasMinLength.value = text.length >= 8;
+    hasUppercase.value = RegExp(r'[A-Z]').hasMatch(text);
+    hasLowercase.value = RegExp(r'[a-z]').hasMatch(text);
+    hasDigit.value = RegExp(r'\d').hasMatch(text);
+    hasSpecialChar.value = RegExp(r'[^\da-zA-Z]').hasMatch(text);
+  }
+
+  void _startLoginTimer([int sec = 60]) {
+    _loginTimer?.cancel();
+    loginResendSeconds.value = sec;
+    _loginTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (loginResendSeconds.value <= 1) {
+        t.cancel();
+        loginResendSeconds.value = 0;
+      } else {
+        loginResendSeconds.value--;
+      }
+    });
+  }
+
+  void _startRegTimer([int sec = 60]) {
+    _regTimer?.cancel();
+    regResendSeconds.value = sec;
+    _regTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (regResendSeconds.value <= 1) {
+        t.cancel();
+        regResendSeconds.value = 0;
+      } else {
+        regResendSeconds.value--;
+      }
+    });
+  }
+
+  // ===================== SESSION CHECK =====================
+
+  Future<void> checkStartupSession() async {
+    await Future.delayed(const Duration(milliseconds: 600));
+    final token = await _storage.read(key: 'accessToken');
+    if (token == null || token.isEmpty) {
+      Get.offAll(() => const CompanyLoginView());
+      return;
+    }
+
+    ApiClient.setAuthToken(token);
+    try {
+      final profiles = await _repo.getMyProfiles();
+      if (profiles.isNotEmpty) {
+        Get.offAll(() => const CompanyHomeView());
+      } else {
+        final savedPhone = await _storage.read(key: 'phone');
+        final savedName = await _storage.read(key: 'companyName');
+        Get.offAll(
+          () => CompanyProfileFormView(
+            isInitialSetup: true,
+            initialPhone: savedPhone,
+            initialName: savedName,
+          ),
+        );
+      }
+    } catch (_) {
+      final completed = await _storage.read(key: 'profileCompleted');
+      if (ApiClient.accessToken == null) {
+        Get.offAll(() => const CompanyLoginView());
+      } else if (completed == 'true') {
+        Get.offAll(() => const CompanyHomeView());
+      } else {
+        final savedPhone = await _storage.read(key: 'phone');
+        final savedName = await _storage.read(key: 'companyName');
+        Get.offAll(
+          () => CompanyProfileFormView(
+            isInitialSetup: true,
+            initialPhone: savedPhone,
+            initialName: savedName,
+          ),
+        );
+      }
+    }
+  }
+
+  // ===================== LOGIN ACTIONS =====================
+
+  Future<void> sendLoginOtp() async {
+    final phoneErr = validateIndianPhone(loginPhoneCtrl.text);
+    if (phoneErr != null) {
+      loginError.value = phoneErr;
+      return;
+    }
+
+    loginLoading.value = true;
+    loginError.value = null;
+    final phone = normalizePhone(loginPhoneCtrl.text);
+
+    try {
+      final res = await _repo.sendCompanyLoginOtp(phone: phone);
+      final waitSec = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
+      loginOtpSent.value = true;
+      loginOtpCtrl.clear();
+      _startLoginTimer(waitSec);
+      Get.snackbar(
+        'OTP Sent',
+        res['message']?.toString() ?? 'Verification code sent to +91 $phone',
+        backgroundColor: AppColors.success,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } catch (e) {
+      loginError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Unable to send OTP. Please verify your registered phone number.',
+      );
+    } finally {
+      loginLoading.value = false;
+    }
+  }
+
+  Future<void> resendLoginOtp() async {
+    if (loginLoading.value || loginResendSeconds.value > 0) return;
+    loginLoading.value = true;
+    loginError.value = null;
+    final phone = normalizePhone(loginPhoneCtrl.text);
+    try {
+      final res = await _repo.resendCompanyOtp(phone: phone, purpose: 'login');
+      final waitSec = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
+      _startLoginTimer(waitSec);
+      Get.snackbar(
+        'OTP Resent',
+        res['message']?.toString() ?? 'OTP resent to +91 $phone',
+        backgroundColor: AppColors.success,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } catch (e) {
+      loginError.value = ApiErrorParser.extractMessage(e);
+    } finally {
+      loginLoading.value = false;
+    }
+  }
+
+  Future<void> verifyLoginOtp() async {
+    final otp = loginOtpCtrl.text.trim();
+    if (otp.length != 6) {
+      loginError.value = 'Please enter the 6-digit SMS OTP.';
+      return;
+    }
+
+    loginLoading.value = true;
+    loginError.value = null;
+    final phone = normalizePhone(loginPhoneCtrl.text);
+
+    try {
+      final data = await _repo.verifyCompanyLoginOtp(phone: phone, otp: otp);
+      final token = data['accessToken']?.toString() ?? '';
+      if (token.isEmpty) {
+        throw Exception('Login failed: access token not received.');
+      }
+
+      final refreshToken = data['refreshToken']?.toString();
+      final user = data['user'] is Map ? Map<String, dynamic>.from(data['user']) : null;
+      final company = data['company'] is Map ? Map<String, dynamic>.from(data['company']) : null;
+      final isProfileComplete = data['isProfileComplete'] == true || company != null;
+
+      await _repo.persistSession(
+        accessToken: token,
+        refreshToken: refreshToken,
+        user: user,
+        phone: phone,
+        companyName: company?['name']?.toString() ?? user?['fullName']?.toString(),
+        profileComplete: isProfileComplete,
+      );
+
+      _loginTimer?.cancel();
+
+      if (isProfileComplete) {
+        Get.offAll(() => const CompanyHomeView());
+      } else {
+        Get.offAll(
+          () => CompanyProfileFormView(
+            isInitialSetup: true,
+            initialPhone: phone,
+            initialName: user?['fullName']?.toString(),
+          ),
+        );
+      }
+    } catch (e) {
+      loginError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Invalid or expired OTP.',
+      );
+    } finally {
+      loginLoading.value = false;
+    }
+  }
+
+  void editLoginPhone() {
+    _loginTimer?.cancel();
+    loginOtpSent.value = false;
+    loginOtpCtrl.clear();
+    loginError.value = null;
+    loginResendSeconds.value = 0;
+  }
+
+  // ===================== SIGNUP ACTIONS =====================
+
+  void resetSignupState() {
+    _regTimer?.cancel();
+    signupStep.value = 0;
+    regError.value = null;
+    isConflictPhone.value = false;
+    regOtpCtrl.clear();
+    regPassCtrl.clear();
+    regConfirmPassCtrl.clear();
+    _signupToken = null;
+  }
+
+  Future<void> sendSignupOtp({bool isResend = false}) async {
+    final name = regNameCtrl.text.trim();
+    if (!isResend) {
+      if (name.length < 2) {
+        regError.value = 'Company / Business name must be at least 2 characters';
+        return;
+      }
+      final phoneErr = validateIndianPhone(regPhoneCtrl.text);
+      if (phoneErr != null) {
+        regError.value = phoneErr;
+        return;
+      }
+    }
+
+    regLoading.value = true;
+    regError.value = null;
+    isConflictPhone.value = false;
+    final phone = normalizePhone(regPhoneCtrl.text);
+
+    try {
+      final res = isResend
+          ? await _repo.resendCompanyOtp(phone: phone, purpose: 'signup')
+          : await _repo.sendCompanySignupOtp(name: name, phone: phone);
+
+      final cooldown = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
+      signupStep.value = 1;
+      regOtpCtrl.clear();
+      _startRegTimer(cooldown);
+      Get.snackbar(
+        'OTP Sent',
+        res['message']?.toString() ?? 'OTP sent to +91 $phone',
+        backgroundColor: AppColors.success,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } catch (e) {
+      final msg = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Failed to send verification code.',
+      );
+      regError.value = msg;
+      isConflictPhone.value = msg.toLowerCase().contains('already registered') ||
+          msg.toLowerCase().contains('conflict') ||
+          msg.toLowerCase().contains('login');
+    } finally {
+      regLoading.value = false;
+    }
+  }
+
+  Future<void> verifySignupOtp() async {
+    if (regLoading.value || regVerifyingOtp.value) return;
+    final otp = regOtpCtrl.text.trim();
+    if (otp.length != 6) {
+      regError.value = 'Please enter the complete 6-digit verification code.';
+      return;
+    }
+
+    regVerifyingOtp.value = true;
+    regLoading.value = true;
+    regError.value = null;
+    final phone = normalizePhone(regPhoneCtrl.text);
+
+    try {
+      final res = await _repo.verifyCompanySignupOtp(phone: phone, otp: otp);
+      final token = res['signupToken']?.toString();
+      final verified = res['verified'] == true || res['phoneVerified'] == true;
+      if (verified && token != null && token.isNotEmpty) {
+        _signupToken = token;
+        _regTimer?.cancel();
+        signupStep.value = 2;
+        Get.snackbar(
+          'Phone Verified',
+          'Phone number verified! Please set your secure password.',
+          backgroundColor: AppColors.success,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      } else {
+        regError.value = res['message']?.toString() ?? 'Invalid or expired OTP.';
+      }
+    } catch (e) {
+      regError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Invalid or expired OTP.',
+      );
+    } finally {
+      regVerifyingOtp.value = false;
+      regLoading.value = false;
+    }
+  }
+
+  Future<void> completeSignupSetPassword() async {
+    if (!hasMinLength.value ||
+        !hasUppercase.value ||
+        !hasLowercase.value ||
+        !hasDigit.value ||
+        !hasSpecialChar.value) {
+      regError.value = 'Please fulfill all password strength requirements.';
+      return;
+    }
+    if (regPassCtrl.text != regConfirmPassCtrl.text) {
+      regError.value = 'Passwords do not match.';
+      return;
+    }
+    if (_signupToken == null || _signupToken!.isEmpty) {
+      regError.value = 'Verification session expired. Please verify your phone again.';
+      return;
+    }
+
+    regLoading.value = true;
+    regError.value = null;
+    final name = regNameCtrl.text.trim();
+    final phone = normalizePhone(regPhoneCtrl.text);
+
+    try {
+      final data = await _repo.setCompanySignupPassword(
+        signupToken: _signupToken!,
+        password: regPassCtrl.text,
+        confirmPassword: regConfirmPassCtrl.text,
+      );
+
+      final token = data['accessToken']?.toString() ?? '';
+      if (token.isEmpty) {
+        throw Exception('Password set, but no session token was received.');
+      }
+      final refreshToken = data['refreshToken']?.toString();
+      final user = data['user'] is Map ? Map<String, dynamic>.from(data['user']) : null;
+
+      await _repo.persistSession(
+        accessToken: token,
+        refreshToken: refreshToken,
+        user: user,
+        phone: phone,
+        companyName: name,
+        profileComplete: false,
+      );
+
+      resetSignupState();
+      Get.snackbar(
+        'Account Created',
+        'Complete your company profile details.',
+        backgroundColor: AppColors.success,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+
+      Get.offAll(
+        () => CompanyProfileFormView(
+          isInitialSetup: true,
+          initialPhone: phone,
+          initialName: name,
+        ),
+      );
+    } catch (e) {
+      regError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Failed to set password. Please try again.',
+      );
+    } finally {
+      regLoading.value = false;
+    }
+  }
+
+  // ===================== LOGOUT =====================
+
+  Future<void> logout() async {
+    ApiClient.isLoggingOut = true;
+    await _repo.logout();
+    await ApiClient.clearSession();
+    editLoginPhone();
+    resetSignupState();
+    Get.offAll(() => const CompanyLoginView());
+  }
+}
