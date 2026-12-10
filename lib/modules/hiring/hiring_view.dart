@@ -850,7 +850,7 @@ class HiringView extends StatelessWidget {
             final name = (c['name'] ?? 'Subcontractor').toString();
             final unread = (c['unreadCount'] as num?)?.toInt() ?? 0;
             return InkWell(
-              onTap: () => Get.to(() => CompanyChatDetailView(conversationId: cid, title: name, peerName: name,)),
+              onTap: () => Get.to(() => CompanyChatDetailView(conversationId: cid, title: name)),
               borderRadius: BorderRadius.circular(14),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 8),
