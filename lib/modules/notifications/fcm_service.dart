@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import 'package:companyconstructionandsitemanagement/core/constants/app_colors.dart';
+import 'package:companyconstructionandsitemanagement/data/repositories/hiring_repository.dart';
 
 /// FCM Service - handles push notifications
 class FcmService {
+  final HiringRepository _repo = HiringRepository();
   FirebaseMessaging? get _messaging =>
       Firebase.apps.isEmpty ? null : FirebaseMessaging.instance;
 
@@ -51,11 +53,13 @@ class FcmService {
     messaging.onTokenRefresh.listen(_onTokenRefresh);
   }
 
-  /// Save token to secure storage
+  /// Save token to backend notification service
   Future<void> _saveToken(String token) async {
-    // Can be stored in shared preferences or secure storage
-    // For now, just log it
-    print('FCM Token saved: $token');
+    try {
+      await _repo.registerDeviceToken(token);
+    } catch (e) {
+      debugPrint('FCM Token registration failed: $e');
+    }
   }
 
   /// Handle token refresh

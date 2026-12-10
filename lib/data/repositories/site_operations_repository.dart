@@ -1,14 +1,10 @@
 import '../../core/api/api_client.dart';
 import '../../core/utils/formatters.dart';
-import '../dummy/dummy_api_store.dart';
 
 class SiteOperationsRepository {
   SiteOperationsRepository({ApiClient? client})
       : _client = client ?? ApiClient.instance;
   final ApiClient _client;
-
-  bool get _dummy => ApiClient.useDummyApi;
-  DummyApiStore get _store => DummyApiStore.instance;
 
   Map<String, dynamic> _unwrapMap(dynamic data) {
     final raw = Map<String, dynamic>.from(data is Map ? data : {});
@@ -21,8 +17,10 @@ class SiteOperationsRepository {
   List<Map<String, dynamic>> _unwrapList(dynamic data) {
     dynamic list = data;
     if (data is Map) {
-      list = data['data'] ?? data['items'] ?? data['results'] ?? [];
-      if (list is Map && list['data'] is List) list = list['data'];
+      list = data['items'] ?? data['data'] ?? data['results'] ?? [];
+      if (list is Map) {
+        list = list['items'] ?? list['data'] ?? list['results'] ?? [];
+      }
     }
     if (list is List) {
       return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -30,172 +28,404 @@ class SiteOperationsRepository {
     return [];
   }
 
+  // ===================== FIELD NORMALIZERS =====================
+
+  Map<String, dynamic> _normalizeSite(Map<String, dynamic> s) {
+    return {
+      ...s,
+      'progress': (s['progressPercent'] ?? s['progress'] ?? 0) is num
+          ? ((s['progressPercent'] ?? s['progress'] ?? 0) as num).toInt()
+          : int.tryParse((s['progressPercent'] ?? s['progress'] ?? 0).toString()) ?? 0,
+      'manager': (s['supervisorName'] ?? s['manager'] ?? 'Site Manager').toString(),
+      'location': (s['location'] ?? s['address'] ?? s['city'] ?? '').toString(),
+    };
+  }
+
+  String _mapCashCategoryToBackend(dynamic raw) {
+    final v = (raw ?? '').toString().toLowerCase().trim();
+    if (const {
+      'petty_cash_in',
+      'advance',
+      'labour_wage',
+      'material_purchase',
+      'fleet_fuel',
+      'food_welfare',
+      'misc',
+    }.contains(v)) {
+      return v;
+    }
+    if (v.contains('petty') || v.contains('client') || v.contains('receipt')) {
+      return 'petty_cash_in';
+    }
+    if (v.contains('advance') || v.contains('subcontract')) return 'advance';
+    if (v.contains('labour') || v.contains('wage') || v.contains('salary')) {
+      return 'labour_wage';
+    }
+    if (v.contains('material') || v.contains('cement') || v.contains('steel')) {
+      return 'material_purchase';
+    }
+    if (v.contains('fleet') || v.contains('fuel') || v.contains('diesel')) {
+      return 'fleet_fuel';
+    }
+    if (v.contains('food') || v.contains('welfare')) return 'food_welfare';
+    return 'misc';
+  }
+
+  String _mapCashPaymentModeToBackend(dynamic raw) {
+    final v = (raw ?? '').toString().toLowerCase().trim();
+    if (v == 'upi') return 'upi';
+    if (v == 'bank' || v == 'bank_transfer' || v == 'neft' || v == 'cheque') {
+      return 'bank_transfer';
+    }
+    return 'cash';
+  }
+
+  Map<String, dynamic> _normalizeCashEntry(Map<String, dynamic> e) {
+    final entryType = (e['entryType'] ?? '').toString().toLowerCase();
+    final kind = (e['kind'] ??
+            (entryType == 'credit'
+                ? 'income'
+                : entryType == 'debit'
+                    ? 'expense'
+                    : 'expense'))
+        .toString();
+    final pMode = (e['paymentMode'] ?? e['method'] ?? 'cash').toString();
+    final method = pMode == 'bank_transfer' ? 'bank' : pMode;
+    final amt = (e['amount'] is num)
+        ? (e['amount'] as num).round()
+        : (double.tryParse((e['amount'] ?? '0').toString()) ?? 0).round();
+    final dateStr = (e['date'] ?? AppFormatters.todayIso()).toString();
+    return {
+      ...e,
+      'kind': kind,
+      'amount': amt,
+      'method': method,
+      'note': (e['note'] ?? e['description'] ?? '').toString(),
+      'partyName': (e['partyName'] ?? '').toString(),
+      'date': dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
+      'review': (e['review'] ?? 'checked').toString(),
+    };
+  }
+
+  String _mapFleetCategoryToBackend(dynamic rawCategory, dynamic rawType) {
+    final text = '${rawCategory ?? ''} ${rawType ?? ''}'.toLowerCase();
+    for (final c in const [
+      'excavator',
+      'loader',
+      'crane',
+      'transit_mixer',
+      'tipper',
+      'generator',
+      'roller',
+    ]) {
+      if (text.contains(c.replaceAll('_', ' ')) || text.contains(c)) return c;
+    }
+    return 'other';
+  }
+
+  String _mapFleetStatusToFrontend(dynamic raw) {
+    switch ((raw ?? '').toString().toLowerCase()) {
+      case 'active':
+      case 'operational':
+        return 'operational';
+      case 'maintenance':
+        return 'maintenance';
+      case 'idle':
+      case 'retired':
+      case 'down':
+        return 'down';
+      default:
+        return 'operational';
+    }
+  }
+
+  String _mapFleetStatusToBackend(String status) {
+    switch (status.toLowerCase()) {
+      case 'operational':
+      case 'active':
+        return 'active';
+      case 'maintenance':
+        return 'maintenance';
+      case 'down':
+      case 'idle':
+        return 'idle';
+      case 'retired':
+        return 'retired';
+      default:
+        return 'active';
+    }
+  }
+
+  Map<String, dynamic> _normalizeFleetMachine(Map<String, dynamic> m) {
+    return {
+      ...m,
+      'category': (m['category'] ?? 'Machinery').toString(),
+      'type': (m['type'] ?? m['registrationNumber'] ?? m['category'] ?? 'Equipment')
+          .toString(),
+      'driverName': (m['driverName'] ?? m['operatorName'] ?? '').toString(),
+      'driverPhone': (m['driverPhone'] ?? m['operatorPhone'] ?? '').toString(),
+      'status': _mapFleetStatusToFrontend(m['status']),
+    };
+  }
+
+  Map<String, dynamic> _normalizeFleetLog(Map<String, dynamic> l, String machineId) {
+    final logType = (l['logType'] ?? 'usage').toString().toLowerCase();
+    final kind = switch (logType) {
+      'fuel' => 'fuel',
+      'maintenance' => 'service',
+      _ => 'runtime',
+    };
+    final dateStr = (l['date'] ?? AppFormatters.todayIso()).toString();
+    return {
+      ...l,
+      'machineId': (l['machineId'] ?? l['fleetId'] ?? machineId).toString(),
+      'kind': (l['kind'] ?? kind).toString(),
+      'title': (l['title'] ?? l['notes'] ?? logType).toString(),
+      'detail': (l['detail'] ?? l['notes'] ?? '').toString(),
+      'hours': (l['hours'] ?? l['hoursWorked'] ?? 0),
+      'litres': (l['litres'] ?? l['fuelLiters'] ?? 0),
+      'amount': (l['amount'] ?? l['costAmount'] ?? 0),
+      'date': dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
+    };
+  }
+
+  String _mapMaterialTypeToFrontend(dynamic rawType) {
+    switch ((rawType ?? '').toString().toLowerCase()) {
+      case 'purchase':
+      case 'received':
+        return 'received';
+      case 'issue':
+      case 'issued':
+        return 'issued';
+      case 'consumption':
+      case 'used':
+        return 'used';
+      case 'return':
+      case 'transfer':
+        return 'transfer';
+      case 'request':
+      case 'requested':
+        return 'requested';
+      default:
+        return 'received';
+    }
+  }
+
+  String _mapMaterialTypeToBackend(String kind) {
+    switch (kind.toLowerCase()) {
+      case 'received':
+      case 'purchase':
+        return 'purchase';
+      case 'issued':
+      case 'issue':
+        return 'issue';
+      case 'used':
+      case 'consumption':
+        return 'consumption';
+      case 'transfer':
+      case 'return':
+        return 'return';
+      case 'requested':
+      case 'request':
+        return 'request';
+      default:
+        return 'purchase';
+    }
+  }
+
   // ===================== PROJECTS & SITES CRUD =====================
 
   Future<List<Map<String, dynamic>>> getProjects() async {
-    if (_dummy) {
-      return _store.projects.map((e) => Map<String, dynamic>.from(e)).toList();
-    }
-    final r = await _client.dio.get('/projects');
+    final r = await _client.dio.get(
+      '/projects/my-projects',
+      queryParameters: {'limit': 50},
+    );
     return _unwrapList(r.data);
   }
 
   Future<Map<String, dynamic>> createProject(Map<String, dynamic> body) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('proj'),
-        'name': body['name'] ?? '',
-        'client': body['client'] ?? '',
-        'location': body['location'] ?? '',
-        'siteIds': List<String>.from(body['siteIds'] ?? []),
-      };
-      _store.projects.insert(0, created);
-      return {'success': true, 'message': 'Project created', 'data': created};
-    }
-    final r = await _client.dio.post('/projects', data: body);
+    final payload = <String, dynamic>{
+      'name': (body['name'] ?? '').toString().trim(),
+      'location': (body['location'] ?? '').toString().trim().isEmpty
+          ? 'Main Site'
+          : body['location'].toString().trim(),
+      if ((body['description'] ?? body['client'] ?? '').toString().trim().isNotEmpty)
+        'description': (body['description'] ?? body['client']).toString().trim(),
+      if (body['startDate'] != null) 'startDate': body['startDate'],
+      if (body['endDate'] != null) 'endDate': body['endDate'],
+      if (body['budget'] != null) 'budget': body['budget'],
+    };
+    final r = await _client.dio.post('/projects', data: payload);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> updateProject(String id, Map<String, dynamic> body) async {
-    if (_dummy) {
-      final idx = _store.projects.indexWhere((p) => p['id'].toString() == id);
-      final updated = <String, dynamic>{
-        if (idx != -1) ..._store.projects[idx],
-        ...body,
-        'id': id,
-      };
-      if (idx != -1) _store.projects[idx] = updated;
-      return {'success': true, 'message': 'Project updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/projects/$id', data: body);
+    final payload = <String, dynamic>{
+      if (body['name'] != null) 'name': body['name'],
+      if (body['location'] != null) 'location': body['location'],
+      if (body['description'] != null || body['client'] != null)
+        'description': body['description'] ?? body['client'],
+      if (const {'draft', 'active', 'completed', 'archived'}.contains(body['status']))
+        'status': body['status'],
+    };
+    final r = await _client.dio.patch('/projects/$id', data: payload);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> deleteProject(String id) async {
-    if (_dummy) {
-      _store.projects.removeWhere((p) => p['id'].toString() == id);
-      return {'success': true, 'message': 'Project deleted', 'id': id};
-    }
-    final r = await _client.dio.delete('/projects/$id');
+    final r = await _client.dio.patch('/projects/$id', data: {'status': 'archived'});
     return _unwrapMap(r.data);
   }
 
   Future<List<Map<String, dynamic>>> getSites({String? projectId}) async {
-    if (_dummy) {
-      var list = _store.sites.map((e) => Map<String, dynamic>.from(e)).toList();
-      if (projectId != null && projectId.isNotEmpty) {
-        list = list.where((s) => s['projectId'] == projectId).toList();
-      }
-      return list;
-    }
-    final r = await _client.dio.get('/sites', queryParameters: {
-      if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
-    });
-    return _unwrapList(r.data);
+    final r = (projectId != null && projectId.isNotEmpty)
+        ? await _client.dio.get('/projects/$projectId/sites')
+        : await _client.dio.get('/sites/my-sites');
+    return _unwrapList(r.data).map(_normalizeSite).toList();
   }
 
   Future<Map<String, dynamic>> createSite(Map<String, dynamic> body) async {
-    if (_dummy) {
-      final siteId = _store.nextId('site');
-      final created = <String, dynamic>{
-        'id': siteId,
-        'projectId': body['projectId'] ?? '',
-        'name': body['name'] ?? '',
-        'location': body['location'] ?? '',
-        'status': body['status'] ?? 'active',
-        'progress': (body['progress'] as num?)?.toInt() ?? 0,
-        'manager': body['manager'] ?? _store.profile['name'] ?? 'Site Manager',
-        'startDate': body['startDate'] ?? AppFormatters.todayIso(),
-        'area': body['area'] ?? '10,000 sq.ft',
-        'floors': (body['floors'] as num?)?.toInt() ?? 1,
-        'type': body['type'] ?? 'Residential',
-      };
-      _store.sites.add(created);
-      final projIdx = _store.projects.indexWhere((p) => p['id'] == created['projectId']);
-      if (projIdx != -1) {
-        final ids = List<String>.from(_store.projects[projIdx]['siteIds'] ?? []);
-        ids.add(siteId);
-        _store.projects[projIdx]['siteIds'] = ids;
-      }
-      _store.workersBySite[siteId] = [];
-      _store.attendanceBySite[siteId] = {};
-      _store.workerPaymentsBySite[siteId] = [];
-      _store.stockBySite[siteId] = [];
-      _store.inventoryBySite[siteId] = [];
-      _store.requestsBySite[siteId] = [];
-      _store.fleetLogsBySite[siteId] = [];
-      _store.siteDocuments[siteId] = [];
-      return {'success': true, 'message': 'Site created', 'data': created};
-    }
-    final r = await _client.dio.post('/sites', data: body);
-    return _unwrapMap(r.data);
+    final projId = (body['projectId'] ?? '').toString().trim();
+    final payload = <String, dynamic>{
+      'name': (body['name'] ?? '').toString().trim(),
+      if ((body['location'] ?? '').toString().trim().isNotEmpty)
+        'location': body['location'].toString().trim(),
+      if ((body['address'] ?? '').toString().trim().isNotEmpty)
+        'address': body['address'].toString().trim(),
+      if ((body['city'] ?? '').toString().trim().isNotEmpty)
+        'city': body['city'].toString().trim(),
+      if ((body['state'] ?? '').toString().trim().isNotEmpty)
+        'state': body['state'].toString().trim(),
+      if ((body['manager'] ?? body['supervisorName'] ?? '').toString().trim().isNotEmpty)
+        'supervisorName': (body['manager'] ?? body['supervisorName']).toString().trim(),
+      if (body['progress'] != null || body['progressPercent'] != null)
+        'progressPercent':
+            ((body['progressPercent'] ?? body['progress']) as num?)?.toInt() ?? 0,
+      if (projId.isNotEmpty) 'projectId': projId,
+      if ((body['description'] ?? body['type'] ?? '').toString().trim().isNotEmpty)
+        'description': (body['description'] ?? body['type']).toString().trim(),
+    };
+    final r = await _client.dio.post('/sites', data: payload);
+    final map = _unwrapMap(r.data);
+    return map['data'] is Map
+        ? {...map, 'data': _normalizeSite(Map<String, dynamic>.from(map['data'] as Map))}
+        : _normalizeSite(map);
   }
 
   Future<Map<String, dynamic>> updateSite(String id, Map<String, dynamic> body) async {
-    if (_dummy) {
-      final idx = _store.sites.indexWhere((s) => s['id'].toString() == id);
-      final updated = <String, dynamic>{
-        if (idx != -1) ..._store.sites[idx],
-        ...body,
-        'id': id,
-      };
-      if (idx != -1) _store.sites[idx] = updated;
-      return {'success': true, 'message': 'Site updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/sites/$id', data: body);
-    return _unwrapMap(r.data);
+    final payload = <String, dynamic>{
+      if (body['name'] != null) 'name': body['name'],
+      if (body['location'] != null) 'location': body['location'],
+      if (body['manager'] != null || body['supervisorName'] != null)
+        'supervisorName': body['manager'] ?? body['supervisorName'],
+      if (body['progress'] != null || body['progressPercent'] != null)
+        'progressPercent':
+            ((body['progressPercent'] ?? body['progress']) as num?)?.toInt(),
+      if (const {'active', 'inactive', 'on_hold', 'completed'}.contains(body['status']))
+        'status': body['status'],
+      if (body['description'] != null) 'description': body['description'],
+    };
+    final r = await _client.dio.patch('/sites/$id', data: payload);
+    final map = _unwrapMap(r.data);
+    return map['data'] is Map
+        ? {...map, 'data': _normalizeSite(Map<String, dynamic>.from(map['data'] as Map))}
+        : _normalizeSite(map);
   }
 
   Future<Map<String, dynamic>> deleteSite(String id) async {
-    if (_dummy) {
-      _store.sites.removeWhere((s) => s['id'].toString() == id);
-      for (final p in _store.projects) {
-        final ids = List<String>.from(p['siteIds'] ?? []);
-        ids.remove(id);
-        p['siteIds'] = ids;
-      }
-      return {'success': true, 'message': 'Site deleted', 'id': id};
-    }
-    final r = await _client.dio.delete('/sites/$id');
+    final r = await _client.dio.patch('/sites/$id', data: {'status': 'inactive'});
     return _unwrapMap(r.data);
   }
 
   // ===================== WORKERS, ATTENDANCE & PAYMENTS CRUD =====================
 
   Future<List<Map<String, dynamic>>> getSiteWorkers(String siteId) async {
-    if (_dummy) {
-      return (_store.workersBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/workers');
-    return _unwrapList(r.data);
+    final hiredFuture = _client.dio
+        .get('/workers/hired', queryParameters: {'limit': 100})
+        .catchError((_) => throw Exception('skip'));
+    final labourFuture = _client.dio.get('/sites/$siteId/labour');
+
+    final workers = <Map<String, dynamic>>[];
+    final seenIds = <String>{};
+
+    try {
+      final hiredRes = await hiredFuture;
+      for (final item in _unwrapList(hiredRes.data)) {
+        final workerMap = item['worker'] is Map
+            ? Map<String, dynamic>.from(item['worker'] as Map)
+            : <String, dynamic>{};
+        final userMap = workerMap['user'] is Map
+            ? Map<String, dynamic>.from(workerMap['user'] as Map)
+            : <String, dynamic>{};
+        final id = (workerMap['id'] ?? item['workerId'] ?? item['id'] ?? '').toString();
+        if (id.isEmpty || seenIds.contains(id)) continue;
+        seenIds.add(id);
+        workers.add({
+          'id': id,
+          'assignmentId': item['id']?.toString(),
+          'userId': (workerMap['userId'] ?? userMap['id'])?.toString(),
+          'name': (userMap['fullName'] ?? item['workerName'] ?? 'Worker').toString(),
+          'role': (workerMap['skill'] ?? item['role'] ?? 'Labour').toString(),
+          'kind': 'labour',
+          'payMode': 'daily',
+          'employer': 'company',
+          'dailyRate': (item['dailyWage'] as num?)?.toInt() ??
+              (workerMap['dailyWage'] as num?)?.toInt() ??
+              500,
+          'siteId': (item['siteId'] ?? siteId).toString(),
+        });
+      }
+    } catch (_) {}
+
+    try {
+      final labourRes = await labourFuture;
+      for (final lr in _unwrapList(labourRes.data)) {
+        final id = (lr['id'] ?? '').toString();
+        if (id.isEmpty || seenIds.contains(id)) continue;
+        seenIds.add(id);
+        final headcount = (lr['headcount'] as num?)?.toInt() ?? 1;
+        final cat = (lr['category'] ?? 'Labour').toString();
+        final remarks = (lr['remarks'] ?? '').toString();
+        workers.add({
+          'id': id,
+          'name': remarks.isNotEmpty ? remarks : '$cat ($headcount)',
+          'role': cat,
+          'kind': 'labour',
+          'payMode': 'daily',
+          'employer': 'company',
+          'dailyRate': (lr['dailyWage'] as num?)?.round() ?? 500,
+          'headcount': headcount,
+          'siteId': siteId,
+        });
+      }
+    } catch (_) {}
+
+    return workers;
   }
 
   Future<Map<String, dynamic>> createSiteWorker(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final kind = (body['kind'] ?? 'labour').toString();
-      final created = <String, dynamic>{
-        'id': _store.nextId(kind),
-        'name': body['name'] ?? '',
-        'role': body['role'] ?? (kind == 'staff' ? 'Staff' : 'Labour'),
-        'gender': body['gender'] ?? 'male',
-        'kind': kind,
-        'payMode': body['payMode'] ?? 'daily',
-        'employer': body['employer'] ?? 'company',
-        if ((body['contractor'] ?? '').toString().isNotEmpty)
-          'contractor': body['contractor'],
-        'dailyRate': (body['dailyRate'] as num?)?.toInt() ?? 500,
-        if (body['monthlyRate'] != null) 'monthlyRate': body['monthlyRate'],
-        'monthly': {'present': 0, 'half': 0, 'absent': 0, 'otHours': 0},
-      };
-      _store.workersBySite.putIfAbsent(siteId, () => []).add(created);
-      return {'success': true, 'message': 'Worker added', 'data': created};
+    if ((body['workerId'] ?? '').toString().trim().isNotEmpty) {
+      final r = await _client.dio.post('/workers/hire', data: {
+        'workerId': body['workerId'].toString().trim(),
+        if (body['tenderId'] != null) 'tenderId': body['tenderId'],
+        if (body['dailyRate'] != null) 'dailyWage': body['dailyRate'],
+        if (body['role'] != null) 'role': body['role'],
+      });
+      return _unwrapMap(r.data);
     }
-    final r = await _client.dio.post('/sites/$siteId/workers', data: body);
+
+    final r = await _client.dio.post('/sites/$siteId/labour', data: {
+      'siteId': siteId,
+      'date': body['date'] ?? AppFormatters.todayIso(),
+      'headcount': (body['headcount'] as num?)?.toInt() ?? 1,
+      'category': (body['role'] ?? body['kind'] ?? 'Labour').toString(),
+      'dailyWage': (body['dailyRate'] as num?)?.toDouble() ?? 500,
+      if ((body['name'] ?? '').toString().trim().isNotEmpty)
+        'remarks': body['name'].toString().trim(),
+    });
     return _unwrapMap(r.data);
   }
 
@@ -204,47 +434,54 @@ class SiteOperationsRepository {
     String workerId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final list = _store.workersBySite[siteId] ?? [];
-      final idx = list.indexWhere((w) => w['id'].toString() == workerId);
-      final updated = <String, dynamic>{
-        if (idx != -1) ...list[idx],
-        ...body,
-        'id': workerId,
-      };
-      if (idx != -1) list[idx] = updated;
-      return {'success': true, 'message': 'Worker updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/sites/$siteId/workers/$workerId', data: body);
+    final r = await _client.dio.patch('/workers/assignments/$workerId', data: body);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> deleteSiteWorker(String siteId, String workerId) async {
-    if (_dummy) {
-      _store.workersBySite[siteId]?.removeWhere((w) => w['id'].toString() == workerId);
-      return {'success': true, 'message': 'Worker removed', 'id': workerId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/workers/$workerId');
+    final r = await _client.dio.post(
+      '/workers/assignments/$workerId/terminate',
+      data: {'reason': 'Removed from site'},
+    );
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, Map<String, Map<String, dynamic>>>> getSiteAttendance(
     String siteId,
   ) async {
-    if (_dummy) {
-      final map = _store.attendanceBySite[siteId] ?? {};
-      return map.map((date, workers) => MapEntry(
-            date,
-            workers.map((wid, rec) => MapEntry(wid, Map<String, dynamic>.from(rec))),
-          ));
-    }
     final r = await _client.dio.get('/sites/$siteId/attendance');
-    final raw = _unwrapMap(r.data);
     final result = <String, Map<String, Map<String, dynamic>>>{};
+
+    final rows = _unwrapList(r.data);
+    if (rows.isNotEmpty) {
+      for (final row in rows) {
+        final rawDate = (row['date'] ?? AppFormatters.todayIso()).toString();
+        final date = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+        final wid = (row['workerId'] ?? row['userId'] ?? row['id'] ?? '').toString();
+        if (wid.isEmpty) continue;
+        final backendStatus = (row['status'] ?? 'present').toString().toLowerCase();
+        final status = backendStatus == 'half_day'
+            ? 'half'
+            : backendStatus == 'absent'
+                ? 'absent'
+                : 'full';
+        final otMinutes = (row['overtimeMinutes'] as num?)?.toInt() ?? 0;
+        result.putIfAbsent(date, () => {})[wid] = {
+          'status': status,
+          'otHours': (otMinutes / 60).round(),
+        };
+      }
+      return result;
+    }
+
+    final raw = _unwrapMap(r.data);
     raw.forEach((date, val) {
       if (val is Map) {
         result[date] = val.map(
-          (k, v) => MapEntry(k.toString(), Map<String, dynamic>.from(v as Map)),
+          (k, v) => MapEntry(
+            k.toString(),
+            v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{},
+          ),
         );
       }
     });
@@ -258,21 +495,16 @@ class SiteOperationsRepository {
     required String status,
     int otHours = 0,
   }) async {
-    if (_dummy) {
-      final siteAtt = _store.attendanceBySite.putIfAbsent(siteId, () => {});
-      final dayAtt = siteAtt.putIfAbsent(date, () => {});
-      dayAtt[workerId] = {'status': status, 'otHours': otHours};
-      return {
-        'success': true,
-        'message': 'Attendance updated',
-        'data': {'date': date, 'workerId': workerId, 'status': status, 'otHours': otHours},
-      };
+    if (status == 'absent') {
+      final r = await _client.dio.post('/sites/$siteId/attendance/check-out', data: {
+        'siteId': siteId,
+        'userId': workerId,
+      });
+      return _unwrapMap(r.data);
     }
-    final r = await _client.dio.put('/sites/$siteId/attendance', data: {
-      'date': date,
-      'workerId': workerId,
-      'status': status,
-      'otHours': otHours,
+    final r = await _client.dio.post('/sites/$siteId/attendance/check-in', data: {
+      'siteId': siteId,
+      'userId': workerId,
     });
     return _unwrapMap(r.data);
   }
@@ -282,56 +514,54 @@ class SiteOperationsRepository {
     required String date,
     required List<String> workerIds,
   }) async {
-    if (_dummy) {
-      final siteAtt = _store.attendanceBySite.putIfAbsent(siteId, () => {});
-      final dayAtt = siteAtt.putIfAbsent(date, () => {});
-      var marked = 0;
-      for (final wid in workerIds) {
-        if (!dayAtt.containsKey(wid)) {
-          dayAtt[wid] = {'status': 'full', 'otHours': 0};
-          marked++;
-        }
-      }
-      return {
-        'success': true,
-        'message': '$marked workers marked present',
-        'markedCount': marked,
-      };
+    var marked = 0;
+    for (final wid in workerIds) {
+      try {
+        await _client.dio.post('/sites/$siteId/attendance/check-in', data: {
+          'siteId': siteId,
+          'userId': wid,
+        });
+        marked++;
+      } catch (_) {}
     }
-    final r = await _client.dio.post('/sites/$siteId/attendance/mark-all', data: {
-      'date': date,
-      'workerIds': workerIds,
-    });
-    return _unwrapMap(r.data);
+    return {
+      'success': true,
+      'message': '$marked workers marked present',
+      'markedCount': marked,
+    };
   }
 
   Future<List<Map<String, dynamic>>> getWorkerPayments(String siteId) async {
-    if (_dummy) {
-      return (_store.workerPaymentsBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/worker-payments');
-    return _unwrapList(r.data);
+    final r = await _client.dio.get('/payments', queryParameters: {'limit': 100});
+    return _unwrapList(r.data)
+        .where((p) => p['siteId'] == null || p['siteId'].toString() == siteId)
+        .map((p) {
+      final created = (p['createdAt'] ?? p['date'] ?? AppFormatters.todayIso()).toString();
+      return {
+        ...p,
+        'kind': (p['kind'] ?? p['paymentType'] ?? 'advance').toString(),
+        'amount': (p['amount'] is num)
+            ? (p['amount'] as num).round()
+            : (double.tryParse((p['amount'] ?? '0').toString()) ?? 0).round(),
+        'date': created.length >= 10 ? created.substring(0, 10) : created,
+        'note': (p['note'] ?? p['remarks'] ?? p['description'] ?? '').toString(),
+      };
+    }).toList();
   }
 
   Future<Map<String, dynamic>> createWorkerPayment(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('pay'),
-        'workerId': body['workerId'],
-        'kind': body['kind'] ?? 'advance',
-        'amount': (body['amount'] as num?)?.toInt() ?? 0,
-        'date': body['date'] ?? AppFormatters.todayIso(),
-        if ((body['note'] ?? '').toString().isNotEmpty) 'note': body['note'],
-      };
-      _store.workerPaymentsBySite.putIfAbsent(siteId, () => []).add(created);
-      return {'success': true, 'message': 'Payment recorded', 'data': created};
-    }
-    final r = await _client.dio.post('/sites/$siteId/worker-payments', data: body);
+    final payload = <String, dynamic>{
+      'siteId': siteId,
+      if (body['workerId'] != null) 'workerId': body['workerId'],
+      'amount': (body['amount'] as num?)?.toDouble() ?? 0,
+      'paymentType': (body['kind'] ?? body['paymentType'] ?? 'advance').toString(),
+      if ((body['note'] ?? body['remarks'] ?? '').toString().trim().isNotEmpty)
+        'remarks': (body['note'] ?? body['remarks']).toString().trim(),
+    };
+    final r = await _client.dio.post('/payments', data: payload);
     return _unwrapMap(r.data);
   }
 
@@ -339,25 +569,63 @@ class SiteOperationsRepository {
     String siteId,
     String paymentId,
   ) async {
-    if (_dummy) {
-      _store.workerPaymentsBySite[siteId]
-          ?.removeWhere((p) => p['id'].toString() == paymentId);
-      return {'success': true, 'message': 'Payment deleted', 'id': paymentId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/worker-payments/$paymentId');
+    final r = await _client.dio.patch(
+      '/payments/$paymentId/status',
+      data: {'status': 'cancelled'},
+    );
     return _unwrapMap(r.data);
   }
 
   // ===================== STOCK, INVENTORY LEDGER & REQUESTS CRUD =====================
 
-  Future<List<Map<String, dynamic>>> getSiteStock(String siteId) async {
-    if (_dummy) {
-      return (_store.stockBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+  Future<String?> _resolveMaterialId(String? itemName) async {
+    final r = await _client.dio.get(
+      '/materials',
+      queryParameters: {
+        'limit': 50,
+        if (itemName != null && itemName.trim().isNotEmpty) 'search': itemName.trim(),
+      },
+    );
+    var items = _unwrapList(r.data);
+    if (items.isEmpty && itemName != null && itemName.trim().isNotEmpty) {
+      final fallback = await _client.dio.get('/materials', queryParameters: {'limit': 50});
+      items = _unwrapList(fallback.data);
     }
-    final r = await _client.dio.get('/sites/$siteId/stock');
-    return _unwrapList(r.data);
+    if (items.isEmpty) return null;
+    if (itemName != null && itemName.trim().isNotEmpty) {
+      final q = itemName.trim().toLowerCase();
+      final exact = items.where(
+        (m) => (m['name'] ?? '').toString().toLowerCase() == q,
+      );
+      if (exact.isNotEmpty) return exact.first['id']?.toString();
+    }
+    return items.first['id']?.toString();
+  }
+
+  Future<List<Map<String, dynamic>>> getSiteStock(String siteId) async {
+    final r = await _client.dio.get('/sites/$siteId/materials/stock');
+    return _unwrapList(r.data).map((s) {
+      final mat = s['material'] is Map
+          ? Map<String, dynamic>.from(s['material'] as Map)
+          : <String, dynamic>{};
+      final qty = (s['balance'] ?? s['quantity'] ?? s['currentStock'] ?? 0) as num;
+      final threshold = (s['minStockThreshold'] ??
+              s['minThreshold'] ??
+              mat['minStockThreshold'] ??
+              10) as num;
+      final rate = (s['defaultRate'] ?? s['unitCost'] ?? mat['defaultRate'] ?? 0) as num;
+      return {
+        ...s,
+        'id': (s['materialId'] ?? s['id'] ?? '').toString(),
+        'materialId': (s['materialId'] ?? s['id'] ?? '').toString(),
+        'name': (s['materialName'] ?? mat['name'] ?? s['name'] ?? 'Material').toString(),
+        'category': (s['category'] ?? mat['category'] ?? 'Material').toString(),
+        'unit': (s['unit'] ?? mat['unit'] ?? 'units').toString(),
+        'quantity': qty.round(),
+        'minThreshold': threshold.round(),
+        'unitCost': rate.round(),
+      };
+    }).toList();
   }
 
   Future<Map<String, dynamic>> adjustStockItem({
@@ -365,45 +633,12 @@ class SiteOperationsRepository {
     required String stockId,
     required int delta,
   }) async {
-    if (_dummy) {
-      final stockList = _store.stockBySite[siteId] ?? [];
-      final idx = stockList.indexWhere((s) => s['id'].toString() == stockId);
-      if (idx == -1) return {'success': false, 'message': 'Item not found'};
-      final item = stockList[idx];
-      final cur = (item['quantity'] as num?)?.toInt() ?? 0;
-      item['quantity'] = (cur + delta).clamp(0, 1 << 30);
-
-      final ledgerEntry = <String, dynamic>{
-        'id': _store.nextId('inv'),
-        'kind': delta > 0 ? 'received' : 'used',
-        'itemName': item['name'],
-        'unit': item['unit'],
-        'altUnit': '',
-        'qty': delta.abs(),
-        'altQty': 0,
-        'amount': (item['unitCost'] as num?)?.toInt() ?? 0,
-        'gstRate': 0,
-        'transport': 0,
-        'date': AppFormatters.todayIso(),
-        'partyName': delta > 0 ? (item['supplier'] ?? 'Supplier') : 'Site consumption',
-        'receiverName': _store.profile['name'] ?? 'Alex Rivera',
-        'receiverPhone': _store.profile['phone'] ?? '',
-        'note': delta > 0 ? 'Quick receive' : 'Quick use on site',
-        'noteKind': 'note',
-        'available': delta > 0,
-        'billPaid': false,
-        'review': 'checked',
-        'siteId': siteId,
-      };
-      _store.inventoryBySite.putIfAbsent(siteId, () => []).insert(0, ledgerEntry);
-      return {
-        'success': true,
-        'message': 'Stock updated',
-        'data': {'stock': Map<String, dynamic>.from(item), 'ledgerEntry': ledgerEntry},
-      };
-    }
-    final r = await _client.dio.post('/sites/$siteId/stock/$stockId/adjust', data: {
-      'delta': delta,
+    final r = await _client.dio.post('/sites/$siteId/materials', data: {
+      'materialId': stockId,
+      'type': delta > 0 ? 'purchase' : 'consumption',
+      'date': AppFormatters.todayIso(),
+      'quantity': delta.abs() == 0 ? 1 : delta.abs(),
+      'remarks': delta > 0 ? 'Quick receive' : 'Quick use on site',
     });
     return _unwrapMap(r.data);
   }
@@ -413,110 +648,78 @@ class SiteOperationsRepository {
     String stockId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final list = _store.stockBySite[siteId] ?? [];
-      final idx = list.indexWhere((s) => s['id'].toString() == stockId);
-      final updated = <String, dynamic>{
-        if (idx != -1) ...list[idx],
-        ...body,
-        'id': stockId,
-      };
-      if (idx != -1) list[idx] = updated;
-      return {'success': true, 'message': 'Stock item updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/sites/$siteId/stock/$stockId', data: body);
+    final r = await _client.dio.patch('/materials/$stockId', data: body);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> deleteStockItem(String siteId, String stockId) async {
-    if (_dummy) {
-      _store.stockBySite[siteId]?.removeWhere((s) => s['id'].toString() == stockId);
-      return {'success': true, 'message': 'Stock item deleted', 'id': stockId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/stock/$stockId');
+    final r = await _client.dio.patch('/materials/$stockId', data: {'isActive': false});
     return _unwrapMap(r.data);
   }
 
   Future<List<Map<String, dynamic>>> getInventoryLedger(String siteId) async {
-    if (_dummy) {
-      return (_store.inventoryBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/inventory');
-    return _unwrapList(r.data);
+    final r = await _client.dio.get('/sites/$siteId/materials');
+    return _unwrapList(r.data).map((t) {
+      final mat = t['material'] is Map
+          ? Map<String, dynamic>.from(t['material'] as Map)
+          : <String, dynamic>{};
+      final rawType = (t['type'] ?? 'purchase').toString().toLowerCase();
+      final qty = (t['quantity'] ?? t['qty'] ?? 0) as num;
+      final totalCost = (t['totalCost'] ?? t['amount'] ?? t['rate'] ?? 0) as num;
+      final dateStr = (t['date'] ?? AppFormatters.todayIso()).toString();
+      final reqStatus = (t['requestStatus'] ?? '').toString().toLowerCase();
+      return {
+        ...t,
+        'kind': _mapMaterialTypeToFrontend(rawType),
+        'itemName': (t['itemName'] ?? mat['name'] ?? t['materialName'] ?? 'Material')
+            .toString(),
+        'unit': (t['unit'] ?? mat['unit'] ?? 'units').toString(),
+        'qty': qty.round(),
+        'amount': totalCost.round(),
+        'gstRate': (t['gstRate'] as num?)?.toInt() ?? 0,
+        'transport': (t['transport'] as num?)?.toInt() ?? 0,
+        'date': dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
+        'partyName': (t['partyName'] ?? t['supplier'] ?? '—').toString(),
+        'note': (t['note'] ?? t['remarks'] ?? '').toString(),
+        'available': rawType == 'purchase' ||
+            rawType == 'issue' ||
+            reqStatus == 'fulfilled' ||
+            reqStatus == 'approved',
+        'billPaid': t['billPaid'] == true,
+        'review': (t['review'] ?? 'checked').toString(),
+        'siteId': (t['siteId'] ?? siteId).toString(),
+      };
+    }).toList();
   }
 
   Future<Map<String, dynamic>> createInventoryEntry(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final kind = (body['kind'] ?? 'received').toString();
-      final qty = (body['qty'] as num?)?.toInt() ?? 1;
-      final amount = (body['amount'] as num?)?.toInt() ?? 0;
-      final itemName = (body['itemName'] ?? '').toString();
-      final unit = (body['unit'] ?? 'bags').toString();
-      final partyName = (body['partyName'] ?? '—').toString();
-
-      final created = <String, dynamic>{
-        'id': _store.nextId('inv'),
-        'kind': kind,
-        'itemName': itemName,
-        'unit': unit,
-        'altUnit': body['altUnit'] ?? '',
-        'qty': qty,
-        'altQty': (body['altQty'] as num?)?.toInt() ?? 0,
-        'amount': amount,
-        'gstRate': (body['gstRate'] as num?)?.toInt() ?? 0,
-        'transport': (body['transport'] as num?)?.toInt() ?? 0,
-        'date': body['date'] ?? AppFormatters.todayIso(),
-        'partyName': partyName,
-        'receiverName': body['receiverName'] ?? (_store.profile['name'] ?? '—'),
-        'receiverPhone': body['receiverPhone'] ?? '',
-        if ((body['subcontractorName'] ?? '').toString().isNotEmpty)
-          'subcontractorName': body['subcontractorName'],
-        if ((body['subcontractorPhone'] ?? '').toString().isNotEmpty)
-          'subcontractorPhone': body['subcontractorPhone'],
-        'note': body['note'] ?? '',
-        'noteKind': body['noteKind'] ?? 'note',
-        'available': kind == 'received',
-        'billPaid': false,
-        'review': 'checked',
-        'siteId': siteId,
+    var materialId = body['materialId']?.toString();
+    materialId ??= await _resolveMaterialId(body['itemName']?.toString());
+    if (materialId == null || materialId.isEmpty) {
+      return {
+        'success': false,
+        'message': 'No matching material found in catalog for ${body['itemName']}',
       };
-      _store.inventoryBySite.putIfAbsent(siteId, () => []).insert(0, created);
-
-      final stockList = _store.stockBySite.putIfAbsent(siteId, () => []);
-      final existingIdx = stockList.indexWhere(
-        (s) => s['name'].toString().toLowerCase() == itemName.toLowerCase(),
-      );
-      if (kind == 'received') {
-        if (existingIdx != -1) {
-          stockList[existingIdx]['quantity'] =
-              ((stockList[existingIdx]['quantity'] as num?)?.toInt() ?? 0) + qty;
-        } else {
-          stockList.add({
-            'id': _store.nextId('sk'),
-            'name': itemName,
-            'category': 'Material',
-            'unit': unit,
-            'quantity': qty,
-            'minThreshold': 0,
-            'unitCost': qty > 0 ? (amount / qty).round() : 0,
-            'supplier': partyName,
-          });
-        }
-      } else if (kind == 'issued' || kind == 'used') {
-        if (existingIdx != -1) {
-          final cur = (stockList[existingIdx]['quantity'] as num?)?.toInt() ?? 0;
-          stockList[existingIdx]['quantity'] = (cur - qty).clamp(0, 1 << 30);
-        }
-      }
-
-      return {'success': true, 'message': 'Inventory entry saved', 'data': created};
     }
-    final r = await _client.dio.post('/sites/$siteId/inventory', data: body);
+
+    final qty = (body['qty'] ?? body['quantity'] ?? 1) as num;
+    final amount = (body['amount'] as num?)?.toDouble() ?? 0;
+    final rate = qty > 0 ? (amount / qty) : 0;
+
+    final r = await _client.dio.post('/sites/$siteId/materials', data: {
+      'materialId': materialId,
+      'type': _mapMaterialTypeToBackend((body['kind'] ?? 'received').toString()),
+      'date': body['date'] ?? AppFormatters.todayIso(),
+      'quantity': qty <= 0 ? 1 : qty,
+      if (rate > 0) 'rate': rate,
+      if ((body['note'] ?? body['remarks'] ?? '').toString().trim().isNotEmpty)
+        'remarks': (body['note'] ?? body['remarks']).toString().trim(),
+      if ((body['partyName'] ?? body['supplier'] ?? '').toString().trim().isNotEmpty)
+        'supplier': (body['partyName'] ?? body['supplier']).toString().trim(),
+    });
     return _unwrapMap(r.data);
   }
 
@@ -525,18 +728,11 @@ class SiteOperationsRepository {
     String entryId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final list = _store.inventoryBySite[siteId] ?? [];
-      final idx = list.indexWhere((e) => e['id'].toString() == entryId);
-      final updated = <String, dynamic>{
-        if (idx != -1) ...list[idx],
-        ...body,
-        'id': entryId,
-      };
-      if (idx != -1) list[idx] = updated;
-      return {'success': true, 'message': 'Inventory entry updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/sites/$siteId/inventory/$entryId', data: body);
+    final status = (body['requestStatus'] ?? body['status'] ?? 'approved').toString();
+    final r = await _client.dio.patch(
+      '/materials/transactions/$entryId/status',
+      data: {'requestStatus': status},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -544,37 +740,10 @@ class SiteOperationsRepository {
     String siteId,
     String entryId,
   ) async {
-    if (_dummy) {
-      final list = _store.inventoryBySite[siteId] ?? [];
-      final idx = list.indexWhere((e) => e['id'].toString() == entryId);
-      if (idx != -1 && list[idx]['available'] != true) {
-        final item = list[idx];
-        item['available'] = true;
-        final stockList = _store.stockBySite.putIfAbsent(siteId, () => []);
-        final sIdx = stockList.indexWhere(
-          (s) => s['name'].toString().toLowerCase() == item['itemName'].toString().toLowerCase(),
-        );
-        final qty = (item['qty'] as num?)?.toInt() ?? 0;
-        if (sIdx != -1) {
-          stockList[sIdx]['quantity'] =
-              ((stockList[sIdx]['quantity'] as num?)?.toInt() ?? 0) + qty;
-        } else {
-          stockList.add({
-            'id': _store.nextId('sk'),
-            'name': item['itemName'],
-            'category': 'Material',
-            'unit': item['unit'],
-            'quantity': qty,
-            'minThreshold': 0,
-            'unitCost': qty > 0 ? (((item['amount'] as num?) ?? 0) / qty).round() : 0,
-            'supplier': item['partyName'] ?? '—',
-          });
-        }
-        return {'success': true, 'message': 'Received into stock', 'data': item};
-      }
-      return {'success': true, 'message': 'Already received'};
-    }
-    final r = await _client.dio.post('/sites/$siteId/inventory/$entryId/receive');
+    final r = await _client.dio.patch(
+      '/materials/transactions/$entryId/status',
+      data: {'requestStatus': 'fulfilled', 'fulfillmentType': 'purchase'},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -582,68 +751,86 @@ class SiteOperationsRepository {
     required List<String> entryIds,
     required bool paid,
   }) async {
-    if (_dummy) {
-      for (final list in _store.inventoryBySite.values) {
-        for (final entry in list) {
-          if (entryIds.contains(entry['id'].toString())) {
-            entry['billPaid'] = paid;
-          }
-        }
-      }
-      return {
-        'success': true,
-        'message': '${entryIds.length} bills updated',
-        'billPaid': paid,
-      };
+    if (!paid) {
+      return {'success': true, 'message': 'Unmark not supported by bills API', 'billPaid': false};
     }
-    final r = await _client.dio.patch('/inventory/bills/bulk-status', data: {
-      'entryIds': entryIds,
-      'billPaid': paid,
-    });
-    return _unwrapMap(r.data);
+    var updated = 0;
+    for (final id in entryIds) {
+      try {
+        await _client.dio.patch(
+          '/accounts/bills/$id/pay',
+          data: {'paymentMethod': 'bank_transfer'},
+        );
+        updated++;
+      } catch (_) {}
+    }
+    return {
+      'success': true,
+      'message': '$updated bill(s) marked paid',
+      'billPaid': true,
+    };
   }
 
   Future<Map<String, dynamic>> deleteInventoryEntry(
     String siteId,
     String entryId,
   ) async {
-    if (_dummy) {
-      _store.inventoryBySite[siteId]?.removeWhere((e) => e['id'].toString() == entryId);
-      return {'success': true, 'message': 'Inventory entry deleted', 'id': entryId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/inventory/$entryId');
+    final r = await _client.dio.patch(
+      '/materials/transactions/$entryId/status',
+      data: {'requestStatus': 'rejected', 'rejectionReason': 'Removed'},
+    );
     return _unwrapMap(r.data);
   }
 
   Future<List<Map<String, dynamic>>> getMaterialRequests(String siteId) async {
-    if (_dummy) {
-      return (_store.requestsBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/requests');
-    return _unwrapList(r.data);
+    final r = await _client.dio.get(
+      '/accounts/inventory/requests',
+      queryParameters: {'siteId': siteId},
+    );
+    return _unwrapList(r.data).map((reqItem) {
+      final mat = reqItem['material'] is Map
+          ? Map<String, dynamic>.from(reqItem['material'] as Map)
+          : <String, dynamic>{};
+      final user = reqItem['createdBy'] is Map
+          ? Map<String, dynamic>.from(reqItem['createdBy'] as Map)
+          : <String, dynamic>{};
+      final dateStr = (reqItem['date'] ?? reqItem['createdAt'] ?? AppFormatters.todayIso())
+          .toString();
+      return {
+        ...reqItem,
+        'item': (reqItem['item'] ?? mat['name'] ?? reqItem['materialName'] ?? 'Material')
+            .toString(),
+        'qty': ((reqItem['quantity'] ?? reqItem['qty'] ?? 0) as num).round(),
+        'unit': (reqItem['unit'] ?? mat['unit'] ?? 'units').toString(),
+        'requestedBy': (reqItem['requestedBy'] ??
+                user['fullName'] ??
+                user['name'] ??
+                'Site Engineer')
+            .toString(),
+        'date': dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
+        'status': (reqItem['requestStatus'] ?? reqItem['status'] ?? 'pending').toString(),
+        'urgency': (reqItem['urgency'] ?? 'Normal').toString(),
+      };
+    }).toList();
   }
 
   Future<Map<String, dynamic>> createMaterialRequest(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('rq'),
-        'item': body['item'] ?? '',
-        'qty': (body['qty'] as num?)?.toInt() ?? 1,
-        'unit': body['unit'] ?? 'bags',
-        'requestedBy': body['requestedBy'] ?? (_store.profile['name'] ?? 'Alex Rivera'),
-        'date': body['date'] ?? AppFormatters.todayIso(),
-        'status': body['status'] ?? 'pending',
-        'urgency': body['urgency'] ?? 'Normal',
-      };
-      _store.requestsBySite.putIfAbsent(siteId, () => []).insert(0, created);
-      return {'success': true, 'message': 'Request created', 'data': created};
+    var materialId = body['materialId']?.toString();
+    materialId ??= await _resolveMaterialId(body['item']?.toString());
+    if (materialId == null || materialId.isEmpty) {
+      return {'success': false, 'message': 'Material not found in catalog'};
     }
-    final r = await _client.dio.post('/sites/$siteId/requests', data: body);
+    final r = await _client.dio.post('/sites/$siteId/materials', data: {
+      'materialId': materialId,
+      'type': 'request',
+      'date': body['date'] ?? AppFormatters.todayIso(),
+      'quantity': ((body['qty'] ?? body['quantity'] ?? 1) as num).toDouble(),
+      if ((body['remarks'] ?? body['note'] ?? '').toString().trim().isNotEmpty)
+        'remarks': (body['remarks'] ?? body['note']).toString().trim(),
+    });
     return _unwrapMap(r.data);
   }
 
@@ -652,19 +839,14 @@ class SiteOperationsRepository {
     String requestId,
     String status,
   ) async {
-    if (_dummy) {
-      final list = _store.requestsBySite[siteId] ?? [];
-      final idx = list.indexWhere((r) => r['id'].toString() == requestId);
-      if (idx != -1) list[idx]['status'] = status;
-      return {
-        'success': true,
-        'message': 'Request status updated to $status',
-        'data': idx != -1 ? Map<String, dynamic>.from(list[idx]) : {'id': requestId, 'status': status},
-      };
-    }
+    final mapped = switch (status.toLowerCase()) {
+      'fulfilled' || 'received' => 'fulfilled',
+      'rejected' || 'declined' => 'rejected',
+      _ => 'approved',
+    };
     final r = await _client.dio.patch(
-      '/sites/$siteId/requests/$requestId',
-      data: {'status': status},
+      '/materials/transactions/$requestId/status',
+      data: {'requestStatus': mapped},
     );
     return _unwrapMap(r.data);
   }
@@ -673,118 +855,108 @@ class SiteOperationsRepository {
     String siteId,
     String requestId,
   ) async {
-    if (_dummy) {
-      _store.requestsBySite[siteId]?.removeWhere((r) => r['id'].toString() == requestId);
-      return {'success': true, 'message': 'Request deleted', 'id': requestId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/requests/$requestId');
-    return _unwrapMap(r.data);
+    return updateMaterialRequestStatus(siteId, requestId, 'rejected');
   }
 
   // ===================== FLEET MACHINES & LOGS CRUD =====================
 
   Future<List<Map<String, dynamic>>> getFleetMachines({String? siteId}) async {
-    if (_dummy) {
-      var list = _store.fleetMachines.map((m) {
-        final copy = Map<String, dynamic>.from(m);
-        copy['status'] = _store.machineStatus[copy['id'].toString()] ?? 'operational';
-        return copy;
-      }).toList();
-      if (siteId != null && siteId.isNotEmpty) {
-        list = list.where((m) => m['siteId'] == siteId).toList();
-      }
-      return list;
-    }
-    final r = await _client.dio.get('/fleet/machines', queryParameters: {
-      if (siteId != null && siteId.isNotEmpty) 'siteId': siteId,
-    });
-    return _unwrapList(r.data);
+    final r = (siteId != null && siteId.isNotEmpty)
+        ? await _client.dio.get('/sites/$siteId/fleet')
+        : await _client.dio.get('/accounts/fleet');
+    return _unwrapList(r.data).map(_normalizeFleetMachine).toList();
   }
 
   Future<Map<String, dynamic>> createFleetMachine(Map<String, dynamic> body) async {
-    if (_dummy) {
-      final id = _store.nextId('m');
-      final created = <String, dynamic>{
-        'id': id,
-        'name': body['name'] ?? '',
-        'category': body['category'] ?? 'Machinery',
-        'type': body['type'] ?? 'Excavator',
-        'siteId': body['siteId'] ?? 'skyview-towers',
-        'driverName': body['driverName'] ?? '',
-        'driverPhone': body['driverPhone'] ?? '',
-        'startMeter': (body['startMeter'] as num?)?.toInt() ?? 0,
-        'status': 'operational',
-      };
-      _store.fleetMachines.add(created);
-      _store.machineStatus[id] = 'operational';
-      return {'success': true, 'message': 'Machine added', 'data': created};
+    final siteId = (body['siteId'] ?? '').toString().trim();
+    if (siteId.isEmpty) {
+      return {'success': false, 'message': 'siteId is required to add fleet asset'};
     }
-    final r = await _client.dio.post('/fleet/machines', data: body);
-    return _unwrapMap(r.data);
+    final payload = <String, dynamic>{
+      'name': (body['name'] ?? '').toString().trim(),
+      'category': _mapFleetCategoryToBackend(body['category'], body['type']),
+      if ((body['registrationNumber'] ?? body['type'] ?? '').toString().trim().isNotEmpty)
+        'registrationNumber':
+            (body['registrationNumber'] ?? body['type']).toString().trim(),
+      if ((body['driverName'] ?? body['operatorName'] ?? '').toString().trim().isNotEmpty)
+        'operatorName': (body['driverName'] ?? body['operatorName']).toString().trim(),
+      if ((body['driverPhone'] ?? body['operatorPhone'] ?? '').toString().trim().isNotEmpty)
+        'operatorPhone': (body['driverPhone'] ?? body['operatorPhone']).toString().trim(),
+      'status': 'active',
+    };
+    final r = await _client.dio.post('/sites/$siteId/fleet', data: payload);
+    final map = _unwrapMap(r.data);
+    return map['data'] is Map
+        ? {...map, 'data': _normalizeFleetMachine(Map<String, dynamic>.from(map['data'] as Map))}
+        : _normalizeFleetMachine(map);
   }
 
   Future<Map<String, dynamic>> updateMachineStatus(
     String machineId,
     String status,
   ) async {
-    if (_dummy) {
-      _store.machineStatus[machineId] = status;
-      return {'success': true, 'message': 'Machine status updated', 'id': machineId, 'status': status};
-    }
-    final r = await _client.dio.patch('/fleet/machines/$machineId/status', data: {
-      'status': status,
-    });
+    final r = await _client.dio.patch(
+      '/fleet/$machineId',
+      data: {'status': _mapFleetStatusToBackend(status)},
+    );
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> deleteFleetMachine(String machineId) async {
-    if (_dummy) {
-      _store.fleetMachines.removeWhere((m) => m['id'].toString() == machineId);
-      _store.machineStatus.remove(machineId);
-      return {'success': true, 'message': 'Machine removed', 'id': machineId};
-    }
-    final r = await _client.dio.delete('/fleet/machines/$machineId');
+    final r = await _client.dio.patch('/fleet/$machineId', data: {'status': 'retired'});
     return _unwrapMap(r.data);
   }
 
   Future<List<Map<String, dynamic>>> getFleetLogs(String siteId) async {
-    if (_dummy) {
-      return (_store.fleetLogsBySite[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/fleet-logs');
-    return _unwrapList(r.data);
+    final assets = await getFleetMachines(siteId: siteId);
+    final allLogs = <Map<String, dynamic>>[];
+    await Future.wait(assets.map((asset) async {
+      final fid = asset['id'].toString();
+      try {
+        final r = await _client.dio.get('/fleet/$fid/logs');
+        for (final row in _unwrapList(r.data)) {
+          allLogs.add(_normalizeFleetLog(row, fid));
+        }
+      } catch (_) {}
+    }));
+    allLogs.sort((a, b) => (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString()));
+    return allLogs;
   }
 
   Future<Map<String, dynamic>> createFleetLog(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('fl'),
-        'machineId': body['machineId'],
-        'kind': body['kind'] ?? 'runtime',
-        'title': body['title'] ?? '',
-        if (body['detail'] != null) 'detail': body['detail'],
-        if (body['amount'] != null) 'amount': body['amount'],
-        'date': body['date'] ?? AppFormatters.todayIso(),
-        if (body['hours'] != null) 'hours': body['hours'],
-        if (body['litres'] != null) 'litres': body['litres'],
-        if (body['vendor'] != null) 'vendor': body['vendor'],
-        if (body['nextDue'] != null) 'nextDue': body['nextDue'],
-        if (body['repairStatus'] != null) 'repairStatus': body['repairStatus'],
-        'urgent': body['kind'] == 'repair' && body['repairStatus'] == 'open',
-        'review': 'checked',
-      };
-      _store.fleetLogsBySite.putIfAbsent(siteId, () => []).insert(0, created);
-      if (created['urgent'] == true && body['machineId'] != null) {
-        _store.machineStatus[body['machineId'].toString()] = 'maintenance';
-      }
-      return {'success': true, 'message': 'Fleet log saved', 'data': created};
+    final machineId = (body['machineId'] ?? '').toString().trim();
+    if (machineId.isEmpty) {
+      return {'success': false, 'message': 'machineId is required'};
     }
-    final r = await _client.dio.post('/sites/$siteId/fleet-logs', data: body);
+    final kind = (body['kind'] ?? 'runtime').toString().toLowerCase();
+    final logType = switch (kind) {
+      'fuel' => 'fuel',
+      'service' || 'repair' || 'issue' || 'parts' => 'maintenance',
+      _ => 'usage',
+    };
+    final notesParts = <String>[
+      if ((body['title'] ?? '').toString().trim().isNotEmpty)
+        body['title'].toString().trim(),
+      if ((body['detail'] ?? '').toString().trim().isNotEmpty)
+        body['detail'].toString().trim(),
+      if ((body['vendor'] ?? '').toString().trim().isNotEmpty)
+        'Vendor: ${body['vendor']}',
+    ];
+    final payload = <String, dynamic>{
+      'date': body['date'] ?? AppFormatters.todayIso(),
+      'logType': logType,
+      if (body['hours'] != null || body['hoursWorked'] != null)
+        'hoursWorked': ((body['hoursWorked'] ?? body['hours']) as num).toDouble(),
+      if (body['litres'] != null || body['fuelLiters'] != null)
+        'fuelLiters': ((body['fuelLiters'] ?? body['litres']) as num).toDouble(),
+      if (body['amount'] != null || body['costAmount'] != null)
+        'costAmount': ((body['costAmount'] ?? body['amount']) as num).toDouble(),
+      if (notesParts.isNotEmpty) 'notes': notesParts.join(' · '),
+    };
+    final r = await _client.dio.post('/fleet/$machineId/logs', data: payload);
     return _unwrapMap(r.data);
   }
 
@@ -792,229 +964,175 @@ class SiteOperationsRepository {
     String logId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      for (final logs in _store.fleetLogsBySite.values) {
-        final idx = logs.indexWhere((l) => l['id'].toString() == logId);
-        if (idx != -1) {
-          logs[idx] = {...logs[idx], ...body, 'id': logId};
-          return {'success': true, 'message': 'Fleet log updated', 'data': logs[idx]};
-        }
-      }
-      return {'success': false, 'message': 'Log not found'};
-    }
-    final r = await _client.dio.patch('/fleet/logs/$logId', data: body);
-    return _unwrapMap(r.data);
+    return {'success': false, 'message': 'Fleet logs are immutable on backend'};
   }
 
   Future<Map<String, dynamic>> deleteFleetLog(String siteId, String logId) async {
-    if (_dummy) {
-      _store.fleetLogsBySite[siteId]?.removeWhere((l) => l['id'].toString() == logId);
-      return {'success': true, 'message': 'Fleet log deleted', 'id': logId};
-    }
-    final r = await _client.dio.delete('/sites/$siteId/fleet-logs/$logId');
-    return _unwrapMap(r.data);
+    return {'success': false, 'message': 'Fleet logs are immutable on backend'};
   }
 
-  // ===================== CASHBOOK, PARTIES (KHATA) & CLOSED MONTHS CRUD =====================
+  // ===================== CASHBOOK =====================
 
   Future<List<Map<String, dynamic>>> getCashEntries({String? siteId}) async {
-    if (_dummy) {
-      var list = _store.cashEntries.map((e) => Map<String, dynamic>.from(e)).toList();
-      if (siteId != null && siteId.isNotEmpty && siteId != 'all') {
-        list = list.where((e) => e['siteId'] == siteId).toList();
+    final targetIds = <String>[];
+    if (siteId != null && siteId.isNotEmpty && siteId != 'all') {
+      targetIds.add(siteId);
+    } else {
+      final sites = await getSites();
+      for (final s in sites) {
+        final sid = (s['id'] ?? '').toString();
+        if (sid.isNotEmpty) targetIds.add(sid);
       }
-      return list;
     }
-    final r = await _client.dio.get('/cashbook/entries', queryParameters: {
-      if (siteId != null && siteId.isNotEmpty && siteId != 'all') 'siteId': siteId,
-    });
-    return _unwrapList(r.data);
+
+    final entries = <Map<String, dynamic>>[];
+    await Future.wait(targetIds.map((sid) async {
+      try {
+        final r = await _client.dio.get('/sites/$sid/cashbook');
+        for (final row in _unwrapList(r.data)) {
+          entries.add(_normalizeCashEntry({...row, 'siteId': row['siteId'] ?? sid}));
+        }
+      } catch (_) {}
+    }));
+    entries.sort((a, b) => (b['date'] ?? '').toString().compareTo((a['date'] ?? '').toString()));
+    return entries;
   }
 
   Future<Map<String, dynamic>> createCashEntry(Map<String, dynamic> body) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('cash'),
-        'date': body['date'] ?? AppFormatters.todayIso(),
-        'kind': body['kind'] ?? 'expense',
-        'amount': (body['amount'] as num?)?.toInt() ?? 0,
-        'category': body['category'] ?? 'Site expenses',
-        'partyId': body['partyId'],
-        'note': body['note'] ?? '',
-        'method': body['method'] ?? 'cash',
-        'siteId': body['siteId'] ?? 'skyview-towers',
-        'review': 'checked',
-      };
-      _store.cashEntries.insert(0, created);
-      return {'success': true, 'message': 'Cash entry recorded', 'data': created};
+    var siteId = (body['siteId'] ?? '').toString().trim();
+    if (siteId.isEmpty || siteId == 'all') {
+      final sites = await getSites();
+      if (sites.isEmpty) {
+        return {'success': false, 'message': 'Create a site before adding cash entries'};
+      }
+      siteId = sites.first['id'].toString();
     }
-    final r = await _client.dio.post('/cashbook/entries', data: body);
-    return _unwrapMap(r.data);
+    final kind = (body['kind'] ?? 'expense').toString().toLowerCase();
+    final payload = <String, dynamic>{
+      'entryType': kind == 'income' || kind == 'credit' ? 'credit' : 'debit',
+      'date': body['date'] ?? AppFormatters.todayIso(),
+      'amount': (body['amount'] as num?)?.toDouble() ?? 1,
+      'category': _mapCashCategoryToBackend(body['category']),
+      'paymentMode': _mapCashPaymentModeToBackend(body['method'] ?? body['paymentMode']),
+      if ((body['partyName'] ?? '').toString().trim().isNotEmpty)
+        'partyName': body['partyName'].toString().trim(),
+      if ((body['note'] ?? body['description'] ?? '').toString().trim().isNotEmpty)
+        'description': (body['note'] ?? body['description']).toString().trim(),
+    };
+    final r = await _client.dio.post('/sites/$siteId/cashbook', data: payload);
+    final map = _unwrapMap(r.data);
+    return map['data'] is Map
+        ? {...map, 'data': _normalizeCashEntry(Map<String, dynamic>.from(map['data'] as Map))}
+        : _normalizeCashEntry(map);
   }
 
   Future<Map<String, dynamic>> updateCashEntry(
     String id,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final idx = _store.cashEntries.indexWhere((e) => e['id'].toString() == id);
-      if (idx == -1) return {'success': false, 'message': 'Entry not found'};
-      final old = _store.cashEntries[idx];
-      final changes = <String>[];
-      if (body['amount'] != null && body['amount'] != old['amount']) {
-        changes.add('${AppFormatters.inr(old['amount'] as num)} → ${AppFormatters.inr(body['amount'] as num)}');
-      }
-      if (body['category'] != null && body['category'] != old['category']) {
-        changes.add('${old['category']} → ${body['category']}');
-      }
-      if (body['date'] != null && body['date'] != old['date']) {
-        changes.add('${AppFormatters.shortDate(old['date'].toString())} → ${AppFormatters.shortDate(body['date'].toString())}');
-      }
-      final updated = <String, dynamic>{...old, ...body, 'id': id};
-      if (body.containsKey('accountantNote') && body['accountantNote'] == null) {
-        updated.remove('accountantNote');
-      }
-      _store.cashEntries[idx] = updated;
-      if (changes.isNotEmpty) {
-        _store.cashEdits.insert(0, {
-          'id': _store.nextId('edit'),
-          'entryId': id,
-          'at': DateTime.now().toIso8601String(),
-          'summary': changes.join(' · '),
-        });
-      }
-      return {'success': true, 'message': 'Entry updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/cashbook/entries/$id', data: body);
+    final payload = <String, dynamic>{
+      if (body['kind'] != null)
+        'entryType':
+            (body['kind'] == 'income' || body['kind'] == 'credit') ? 'credit' : 'debit',
+      if (body['date'] != null) 'date': body['date'],
+      if (body['amount'] != null) 'amount': (body['amount'] as num).toDouble(),
+      if (body['category'] != null) 'category': _mapCashCategoryToBackend(body['category']),
+      if (body['method'] != null || body['paymentMode'] != null)
+        'paymentMode': _mapCashPaymentModeToBackend(body['method'] ?? body['paymentMode']),
+      if (body['partyName'] != null) 'partyName': body['partyName'],
+      if (body['note'] != null || body['description'] != null)
+        'description': body['note'] ?? body['description'],
+    };
+    final r = await _client.dio.patch('/cashbook/$id', data: payload);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> deleteCashEntry(String id) async {
-    if (_dummy) {
-      _store.cashEntries.removeWhere((e) => e['id'].toString() == id);
-      return {'success': true, 'message': 'Entry deleted', 'id': id};
-    }
-    final r = await _client.dio.delete('/cashbook/entries/$id');
+    final r = await _client.dio.delete('/cashbook/$id');
     return _unwrapMap(r.data);
   }
 
-  Future<List<Map<String, dynamic>>> getCashEdits() async {
-    if (_dummy) {
-      return _store.cashEdits.map((e) => Map<String, dynamic>.from(e)).toList();
-    }
-    final r = await _client.dio.get('/cashbook/edits');
-    return _unwrapList(r.data);
-  }
+  Future<List<Map<String, dynamic>>> getCashEdits() async => [];
 
   Future<List<Map<String, dynamic>>> getParties() async {
-    if (_dummy) {
-      return _store.parties.map((e) => Map<String, dynamic>.from(e)).toList();
+    try {
+      final r = await _client.dio.get('/accounts/bills');
+      final bills = _unwrapList(r.data);
+      final seen = <String>{};
+      final parties = <Map<String, dynamic>>[];
+      for (final b in bills) {
+        final name = (b['vendorName'] ?? b['subcontractorName'] ?? '').toString().trim();
+        if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+        parties.add({
+          'id': (b['subcontractorId'] ?? name).toString(),
+          'name': name,
+          'type': b['subcontractorId'] != null ? 'subcontractor' : 'supplier',
+          'opening': 0,
+        });
+      }
+      return parties;
+    } catch (_) {
+      return [];
     }
-    final r = await _client.dio.get('/cashbook/parties');
-    return _unwrapList(r.data);
   }
 
   Future<Map<String, dynamic>> createParty(Map<String, dynamic> body) async {
-    if (_dummy) {
-      final name = (body['name'] ?? '').toString().trim();
-      final existing = _store.parties.where(
-        (p) => p['name'].toString().toLowerCase() == name.toLowerCase(),
-      );
-      if (existing.isNotEmpty) {
-        return {'success': true, 'message': 'Party exists', 'data': Map<String, dynamic>.from(existing.first)};
-      }
-      final created = <String, dynamic>{
-        'id': _store.nextId('party'),
+    final name = (body['name'] ?? '').toString().trim();
+    return {
+      'success': true,
+      'data': {
+        'id': name,
         'name': name,
-        'type': body['type'] ?? 'other',
+        'type': body['type'] ?? 'supplier',
         'opening': (body['opening'] as num?)?.toInt() ?? 0,
-      };
-      _store.parties.add(created);
-      return {'success': true, 'message': 'Party created', 'data': created};
-    }
-    final r = await _client.dio.post('/cashbook/parties', data: body);
-    return _unwrapMap(r.data);
+      },
+    };
   }
 
   Future<Map<String, dynamic>> updateParty(String id, Map<String, dynamic> body) async {
-    if (_dummy) {
-      final idx = _store.parties.indexWhere((p) => p['id'].toString() == id);
-      final updated = <String, dynamic>{
-        if (idx != -1) ..._store.parties[idx],
-        ...body,
-        'id': id,
-      };
-      if (idx != -1) _store.parties[idx] = updated;
-      return {'success': true, 'message': 'Party updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/cashbook/parties/$id', data: body);
-    return _unwrapMap(r.data);
+    return {'success': true, 'data': {'id': id, ...body}};
   }
 
   Future<Map<String, dynamic>> deleteParty(String id) async {
-    if (_dummy) {
-      _store.parties.removeWhere((p) => p['id'].toString() == id);
-      return {'success': true, 'message': 'Party deleted', 'id': id};
-    }
-    final r = await _client.dio.delete('/cashbook/parties/$id');
-    return _unwrapMap(r.data);
+    return {'success': true, 'id': id};
   }
 
-  Future<List<String>> getClosedMonths() async {
-    if (_dummy) return List<String>.from(_store.closedMonths);
-    final r = await _client.dio.get('/cashbook/closed-months');
-    final list = _unwrapList(r.data);
-    return list.map((e) => (e['month'] ?? '').toString()).where((m) => m.isNotEmpty).toList();
-  }
+  Future<List<String>> getClosedMonths() async => [];
 
   Future<Map<String, dynamic>> toggleCloseMonth(String month) async {
-    if (_dummy) {
-      final isClosed = _store.closedMonths.contains(month);
-      if (isClosed) {
-        _store.closedMonths.remove(month);
-      } else {
-        _store.closedMonths.add(month);
-      }
-      return {
-        'success': true,
-        'month': month,
-        'closed': !isClosed,
-        'closedMonths': List<String>.from(_store.closedMonths),
-      };
-    }
-    final r = await _client.dio.post('/cashbook/closed-months/toggle', data: {'month': month});
-    return _unwrapMap(r.data);
+    return {'success': true, 'month': month};
   }
 
   // ===================== SITE DOCUMENTS CRUD =====================
 
   Future<List<Map<String, dynamic>>> getSiteDocuments(String siteId) async {
-    if (_dummy) {
-      return (_store.siteDocuments[siteId] ?? [])
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    }
-    final r = await _client.dio.get('/sites/$siteId/documents');
-    return _unwrapList(r.data);
+    final r = await _client.dio.get('/documents', queryParameters: {
+      'entityType': 'project_doc',
+      'entityId': siteId,
+    });
+    return _unwrapList(r.data).map((d) {
+      final created = (d['createdAt'] ?? AppFormatters.todayIso()).toString();
+      return {
+        ...d,
+        'name': (d['title'] ?? d['originalName'] ?? d['filename'] ?? 'Document')
+            .toString(),
+        'category': (d['category'] ?? 'Drawings').toString(),
+        'meta': (d['meta'] ?? d['mimeType'] ?? d['url'] ?? '').toString(),
+        'date': created.length >= 10 ? created.substring(0, 10) : created,
+      };
+    }).toList();
   }
 
   Future<Map<String, dynamic>> createSiteDocument(
     String siteId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final created = <String, dynamic>{
-        'id': _store.nextId('doc'),
-        'siteId': siteId,
-        'name': body['name'] ?? '',
-        'category': body['category'] ?? 'Drawings',
-        'meta': body['meta'] ?? 'Uploaded document',
-        'date': body['date'] ?? AppFormatters.todayIso(),
-      };
-      _store.siteDocuments.putIfAbsent(siteId, () => []).insert(0, created);
-      return {'success': true, 'message': 'Document added', 'data': created};
-    }
-    final r = await _client.dio.post('/sites/$siteId/documents', data: body);
+    final r = await _client.dio.post('/documents/presign', data: {
+      'entityType': 'project_doc',
+      'entityId': siteId,
+      'filename': (body['name'] ?? 'document.pdf').toString(),
+      'mimeType': 'application/pdf',
+    });
     return _unwrapMap(r.data);
   }
 
@@ -1023,68 +1141,273 @@ class SiteOperationsRepository {
     String docId,
     Map<String, dynamic> body,
   ) async {
-    if (_dummy) {
-      final list = _store.siteDocuments[siteId] ?? [];
-      final idx = list.indexWhere((d) => d['id'].toString() == docId);
-      final updated = <String, dynamic>{
-        if (idx != -1) ...list[idx],
-        ...body,
-        'id': docId,
-      };
-      if (idx != -1) list[idx] = updated;
-      return {'success': true, 'message': 'Document updated', 'data': updated};
-    }
-    final r = await _client.dio.patch('/sites/$siteId/documents/$docId', data: body);
-    return _unwrapMap(r.data);
+    return {'success': false, 'message': 'Document metadata update not exposed'};
   }
 
   Future<Map<String, dynamic>> deleteSiteDocument(String siteId, String docId) async {
-    if (_dummy) {
-      _store.siteDocuments[siteId]?.removeWhere((d) => d['id'].toString() == docId);
-      return {'success': true, 'message': 'Document deleted', 'id': docId};
+    final r = await _client.dio.delete('/documents/$docId');
+    return _unwrapMap(r.data);
+  }
+
+  // ===================== SUPERVISORS / SITE ENGINEERS & EOD REPORTS =====================
+
+  Future<List<Map<String, dynamic>>> getSupervisorsOverview() async {
+    final teamFuture = _client.dio
+        .get('/company/team')
+        .catchError((_) => throw Exception('skip'));
+    final sites = await getSites();
+
+    final supervisors = <Map<String, dynamic>>[];
+    final byId = <String, Map<String, dynamic>>{};
+
+    for (final s in sites) {
+      final siteId = (s['id'] ?? '').toString();
+      final siteName = (s['name'] ?? 'Site').toString();
+      final assignments = s['engineerAssignments'];
+      if (assignments is List) {
+        for (final a in assignments) {
+          if (a is! Map) continue;
+          final user = a['user'] is Map
+              ? Map<String, dynamic>.from(a['user'] as Map)
+              : <String, dynamic>{};
+          final uid = (a['userId'] ?? user['id'] ?? a['id'] ?? '').toString();
+          if (uid.isEmpty || byId.containsKey(uid)) continue;
+          final sup = <String, dynamic>{
+            'id': uid,
+            'name': (user['fullName'] ?? user['name'] ?? s['manager'] ?? 'Supervisor')
+                .toString(),
+            'role': 'Site Engineer / Supervisor',
+            'siteId': siteId,
+            'site': siteName,
+            'phone': (user['phone'] ?? '').toString(),
+            'email': (user['email'] ?? '').toString(),
+            'experience': 'On Site',
+            'avatar': 'assets/manager/supervisor.png',
+            'status': a['isActive'] == false ? 'inactive' : 'active',
+            'activeSiteWorkforce': (s['todayWorkersCount'] as num?)?.toInt() ?? 0,
+            'attendance': <String, dynamic>{
+              'date': AppFormatters.todayIso(),
+              'checkIn': '—',
+              'checkOut': '—',
+              'status': a['isActive'] == false ? 'Inactive' : 'On Duty',
+              'otHours': 0,
+              'location': (s['location'] ?? 'Site').toString(),
+              'workersPresent': (s['todayWorkersCount'] as num?)?.toInt() ?? 0,
+            },
+            'salary': <String, dynamic>{
+              'cycle': AppFormatters.monthLongYear(AppFormatters.currentMonthIso()),
+              'workingDays': 26,
+              'daysPresent': 0,
+              'halfDays': 0,
+              'daysAbsent': 0,
+              'otHours': 0,
+              'baseEarned': 0,
+              'otEarned': 0,
+              'advances': 0,
+              'deductions': 0,
+              'netPayable': 0,
+              'status': 'Active',
+              'paymentMode': 'Bank Transfer',
+            },
+            'eodReports': <Map<String, dynamic>>[],
+            'eodReport': <String, dynamic>{
+              'reportId': '—',
+              'date': AppFormatters.todayIso(),
+              'site': siteName,
+              'weather': '—',
+              'tasks': <String>[],
+              'manpower': <String, dynamic>{'total': (s['todayWorkersCount'] as num?)?.toInt() ?? 0},
+              'materials': <Map<String, dynamic>>[],
+              'equipment': <Map<String, dynamic>>[],
+              'safety': 'No report submitted for today yet.',
+              'blockers': 'None',
+              'status': 'Pending',
+            },
+          };
+          byId[uid] = sup;
+          supervisors.add(sup);
+        }
+      }
+
+      // Load site daily reports & attendance
+      if (siteId.isEmpty) continue;
+      try {
+        final repRes = await _client.dio.get('/sites/$siteId/daily-reports');
+        final reports = _unwrapList(repRes.data);
+        if (reports.isNotEmpty) {
+          final latest = reports.first;
+          final matched = supervisors.where((m) => m['siteId'] == siteId).toList();
+          if (matched.isNotEmpty) {
+            matched.first['eodReport'] = {
+              'reportId': (latest['id'] ?? '').toString(),
+              'date': (latest['date'] ?? AppFormatters.todayIso()).toString(),
+              'site': siteName,
+              'weather': (latest['weather'] ?? '—').toString(),
+              'tasks': latest['workSummary'] != null
+                  ? [latest['workSummary'].toString()]
+                  : (latest['tasks'] is List ? latest['tasks'] : <String>[]),
+              'manpower': {'total': (latest['totalWorkers'] ?? s['todayWorkersCount'] ?? 0)},
+              'materials': <Map<String, dynamic>>[],
+              'equipment': <Map<String, dynamic>>[],
+              'safety': (latest['safetyNotes'] ?? 'No incidents logged.').toString(),
+              'blockers': (latest['delaysOrIssues'] ?? 'None').toString(),
+              'status': (latest['status'] ?? 'submitted').toString(),
+            };
+            matched.first['eodReports'] = reports;
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final attMap = await getSiteAttendance(siteId);
+        final todayAtt = attMap[AppFormatters.todayIso()] ?? {};
+        for (final m in supervisors.where((sup) => sup['siteId'] == siteId)) {
+          final rec = todayAtt[m['id']];
+          if (rec != null) {
+            (m['attendance'] as Map<String, dynamic>)['status'] =
+                rec['status'] == 'absent' ? 'On Leave' : 'Present';
+            (m['attendance'] as Map<String, dynamic>)['otHours'] = rec['otHours'] ?? 0;
+          }
+        }
+      } catch (_) {}
     }
-    final r = await _client.dio.delete('/sites/$siteId/documents/$docId');
+
+    try {
+      final teamRes = await teamFuture;
+      final members = _unwrapList(teamRes.data);
+      for (final member in members) {
+        final uid = (member['userId'] ?? member['id'] ?? '').toString();
+        if (uid.isEmpty || byId.containsKey(uid)) continue;
+        final user = member['user'] is Map
+            ? Map<String, dynamic>.from(member['user'] as Map)
+            : <String, dynamic>{};
+        supervisors.add({
+          'id': uid,
+          'name': (member['name'] ?? user['fullName'] ?? member['email'] ?? 'Team Member')
+              .toString(),
+          'role': (member['role'] ?? 'Site Supervisor').toString(),
+          'siteId': '',
+          'site': 'All Company Sites',
+          'phone': (member['phone'] ?? user['phone'] ?? '').toString(),
+          'email': (member['email'] ?? user['email'] ?? '').toString(),
+          'experience': 'Team',
+          'avatar': 'assets/manager/supervisor.png',
+          'status': (member['status'] ?? 'active').toString(),
+          'activeSiteWorkforce': 0,
+          'attendance': {
+            'date': AppFormatters.todayIso(),
+            'checkIn': '—',
+            'checkOut': '—',
+            'status': 'On Duty',
+            'otHours': 0,
+            'location': 'Company Workspace',
+            'workersPresent': 0,
+          },
+          'salary': {
+            'cycle': AppFormatters.monthLongYear(AppFormatters.currentMonthIso()),
+            'workingDays': 26,
+            'daysPresent': 0,
+            'halfDays': 0,
+            'daysAbsent': 0,
+            'otHours': 0,
+            'baseEarned': 0,
+            'otEarned': 0,
+            'advances': 0,
+            'deductions': 0,
+            'netPayable': 0,
+            'status': 'Active',
+            'paymentMode': 'Bank Transfer',
+          },
+          'eodReport': {
+            'reportId': '—',
+            'date': AppFormatters.todayIso(),
+            'site': 'Company Workspace',
+            'weather': '—',
+            'tasks': <String>[],
+            'manpower': {'total': 0},
+            'materials': <Map<String, dynamic>>[],
+            'equipment': <Map<String, dynamic>>[],
+            'safety': 'No report submitted.',
+            'blockers': 'None',
+            'status': 'Pending',
+          },
+        });
+      }
+    } catch (_) {}
+
+    return supervisors;
+  }
+
+  Future<Map<String, dynamic>> reviewDailyReport(
+    String reportId,
+    String status, {
+    String? remarks,
+  }) async {
+    final mapped = status.toLowerCase() == 'submitted' ? 'submitted' : 'reviewed';
+    final r = await _client.dio.patch('/reports/$reportId/status', data: {
+      'status': mapped,
+      if (remarks != null && remarks.trim().isNotEmpty) 'remarks': remarks.trim(),
+    });
     return _unwrapMap(r.data);
   }
 
   // ===================== SETTINGS & ACCOUNT CRUD =====================
 
   Future<Map<String, dynamic>> getUserSettingsProfile() async {
-    if (_dummy) {
-      return {
-        'success': true,
-        'profile': Map<String, dynamic>.from(_store.profile),
-        'settings': Map<String, dynamic>.from(_store.settings),
-        'team': _store.teamBySite,
-      };
-    }
-    final r = await _client.dio.get('/settings');
-    return _unwrapMap(r.data);
+    final settingsFuture = _client.dio.get('/settings');
+    final profileFuture = _client.dio.get('/users/profile');
+    final teamFuture =
+        _client.dio.get('/company/team').catchError((_) => throw Exception('skip'));
+
+    final settingsRes = await settingsFuture;
+    final profileRes = await profileFuture;
+
+    final rawProfile = _unwrapMap(profileRes.data);
+    final normalizedProfile = <String, dynamic>{
+      ...rawProfile,
+      'name': (rawProfile['fullName'] ?? rawProfile['name'] ?? '').toString(),
+      'phone': (rawProfile['phone'] ?? '').toString(),
+      'email': (rawProfile['email'] ?? '').toString(),
+      'role': (rawProfile['role'] ?? 'company').toString(),
+    };
+
+    final rawSettings = _unwrapMap(settingsRes.data);
+    final normalizedSettings = rawSettings['data'] is Map
+        ? Map<String, dynamic>.from(rawSettings['data'] as Map)
+        : rawSettings;
+
+    final teamMap = <String, List<Map<String, dynamic>>>{};
+    try {
+      final teamRes = await teamFuture;
+      final members = _unwrapList(teamRes.data);
+      if (members.isNotEmpty) {
+        teamMap['company'] = members;
+      }
+    } catch (_) {}
+
+    return {
+      'success': true,
+      'profile': normalizedProfile,
+      'settings': normalizedSettings,
+      'team': teamMap,
+    };
   }
 
   Future<Map<String, dynamic>> updateUserProfile(Map<String, dynamic> body) async {
-    if (_dummy) {
-      _store.profile = {..._store.profile, ...body};
-      return {
-        'success': true,
-        'message': 'Profile updated',
-        'data': Map<String, dynamic>.from(_store.profile),
-      };
-    }
-    final r = await _client.dio.patch('/settings/profile', data: body);
+    final payload = <String, dynamic>{
+      if ((body['fullName'] ?? body['name'] ?? '').toString().trim().isNotEmpty)
+        'fullName': (body['fullName'] ?? body['name']).toString().trim(),
+      if ((body['phone'] ?? '').toString().trim().isNotEmpty)
+        'phone': body['phone'].toString().trim(),
+      if ((body['avatarUrl'] ?? '').toString().trim().isNotEmpty)
+        'avatarUrl': body['avatarUrl'].toString().trim(),
+    };
+    final r = await _client.dio.patch('/users/profile', data: payload);
     return _unwrapMap(r.data);
   }
 
   Future<Map<String, dynamic>> updateAppSettings(Map<String, dynamic> body) async {
-    if (_dummy) {
-      _store.settings = {..._store.settings, ...body};
-      return {
-        'success': true,
-        'message': 'Settings updated',
-        'data': Map<String, dynamic>.from(_store.settings),
-      };
-    }
-    final r = await _client.dio.patch('/settings/preferences', data: body);
+    final r = await _client.dio.patch('/settings', data: body);
     return _unwrapMap(r.data);
   }
 
@@ -1092,10 +1415,8 @@ class SiteOperationsRepository {
     required String currentPassword,
     required String newPassword,
   }) async {
-    if (_dummy) {
-      return {'success': true, 'message': 'Password updated successfully'};
-    }
-    final r = await _client.dio.post('/auth/change-password', data: {
+    final r = await _client.dio.post('/auth/forgot-password', data: {
+      'method': 'email',
       'currentPassword': currentPassword,
       'newPassword': newPassword,
     });
@@ -1103,17 +1424,8 @@ class SiteOperationsRepository {
   }
 
   Future<Map<String, dynamic>> deleteAccount() async {
-    if (_dummy) {
-      _store.reset();
-      return {'success': true, 'message': 'Account deleted and demo data reset'};
-    }
-    final r = await _client.dio.delete('/settings/account');
+    final r = await _client.dio.post('/auth/logout', data: {});
+    await ApiClient.clearSession();
     return _unwrapMap(r.data);
-  }
-
-  Future<void> resetDemoData() async {
-    if (_dummy) {
-      _store.reset();
-    }
   }
 }

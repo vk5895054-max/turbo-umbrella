@@ -88,13 +88,12 @@ class SettingsController extends GetxController {
     Get.snackbar('Password Updated', 'Password updated successfully.', snackPosition: SnackPosition.BOTTOM);
   }
 
-  Future<void> resetDemoAndReload() async {
-    await _repo.resetDemoData();
+  Future<void> refreshAllData() async {
     await loadSettings();
     if (Get.isRegistered<ProjectsController>()) {
       await Get.find<ProjectsController>().loadAll();
     }
-    Get.snackbar('Demo Data Reset', 'All demo data restored.', snackPosition: SnackPosition.BOTTOM);
+    Get.snackbar('Synced', 'Latest data loaded from server.', snackPosition: SnackPosition.BOTTOM);
   }
 
   Future<void> deleteAccountAndLogout() async {

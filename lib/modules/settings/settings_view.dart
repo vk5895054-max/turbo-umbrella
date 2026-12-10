@@ -489,9 +489,9 @@ class SettingsView extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: ctrl.resetDemoAndReload,
+                      onPressed: ctrl.refreshAllData,
                       icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Reset Demo Data'),
+                      label: const Text('Sync Server Data'),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -500,9 +500,9 @@ class SettingsView extends StatelessWidget {
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
                       onPressed: () => Get.defaultDialog(
-                        title: 'Delete my account?',
-                        middleText: 'This clears your session and restores demo data.',
-                        textConfirm: 'Delete account',
+                        title: 'Sign out & clear session?',
+                        middleText: 'This signs you out of this device and clears local session tokens.',
+                        textConfirm: 'Confirm',
                         textCancel: 'Cancel',
                         confirmTextColor: Colors.white,
                         buttonColor: AppColors.error,
@@ -511,8 +511,8 @@ class SettingsView extends StatelessWidget {
                           ctrl.deleteAccountAndLogout();
                         },
                       ),
-                      icon: const Icon(Icons.delete_forever_outlined, size: 18),
-                      label: const Text('Delete my account'),
+                      icon: const Icon(Icons.logout_rounded, size: 18),
+                      label: const Text('Sign out'),
                     ),
                   ),
                 ],

@@ -1,12 +1,10 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../data/repositories/site_operations_repository.dart';
 
 /// Supervisor Operations Hub
-/// lib/screens/company/supervisor_management_screen.dart
-///
-/// Tabs: Attendance & Muster â€¢ Salary & Wage Payouts â€¢ EOD / DPR Reports
-/// Uses local dummy data (6 records) matching the spec JSON.
+/// Tabs: Attendance & Muster � Salary & Wage Payouts � EOD / DPR Reports
 class SupervisorManagementView extends StatefulWidget {
   const SupervisorManagementView({super.key});
 
@@ -22,25 +20,43 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
   static const _grey = Color(0xFF667085);
   static const _line = Color(0xFFEAECF0);
 
-  static const _siteFilters = [
-    'All Sites',
-    'Prestige Tower B',
-    'Infyle Logistics Park',
-    'Brigade Tech Zone',
-    'Godrej Horizon',
-  ];
-
+  final _repo = SiteOperationsRepository();
   late final TabController _tabs;
   final _searchCtrl = TextEditingController();
   String _query = '';
   String _siteFilter = 'All Sites';
-  late final List<Map<String, dynamic>> _all;
+  bool _loading = true;
+  List<Map<String, dynamic>> _all = [];
+
+  List<String> get _siteFilters {
+    final names = _all
+        .map((m) => (m['site'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    return ['All Sites', ...names];
+  }
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
-    _all = _buildSupervisors();
+    _loadSupervisors();
+  }
+
+  Future<void> _loadSupervisors() async {
+    if (mounted) setState(() => _loading = true);
+    try {
+      final list = await _repo.getSupervisorsOverview();
+      if (mounted) {
+        setState(() {
+          _all = list;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -50,7 +66,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     super.dispose();
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── helpers ─────────────────────────
 
   Map _att(Map m) => m['attendance'] as Map;
   Map _sal(Map m) => m['salary'] as Map;
@@ -70,10 +86,10 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     }).toList();
   }
 
-  /// Indian digit grouping: 1234567 -> â‚¹12,34,567
+  /// Indian digit grouping: 1234567 -> ₹12,34,567
   String _inr(num v) {
     final s = v.round().toString();
-    if (s.length <= 3) return 'â‚¹$s';
+    if (s.length <= 3) return '₹$s';
     final last3 = s.substring(s.length - 3);
     var rest = s.substring(0, s.length - 3);
     final parts = <String>[];
@@ -82,7 +98,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
       rest = rest.substring(0, rest.length - 2);
     }
     if (rest.isNotEmpty) parts.insert(0, rest);
-    return 'â‚¹${parts.join(',')},$last3';
+    return '₹${parts.join(',')},$last3';
   }
 
   String _pretty(String key) {
@@ -182,7 +198,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     );
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ shared widgets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── shared widgets ─────────────────────────
 
   Widget _avatar(String asset, {double size = 46}) {
     return Container(
@@ -400,7 +416,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     );
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── build ─────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -434,7 +450,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
               ),
             ),
             Text(
-              'Attendance â€¢ Salary â€¢ EOD Reports',
+              'Attendance • Salary • EOD Reports',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -570,21 +586,23 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
           const Divider(height: 1, color: _line),
 
           Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _attendanceTab(list),
-                _salaryTab(list),
-                _eodTab(list),
-              ],
-            ),
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : TabBarView(
+                    controller: _tabs,
+                    children: [
+                      RefreshIndicator(onRefresh: _loadSupervisors, child: _attendanceTab(list)),
+                      RefreshIndicator(onRefresh: _loadSupervisors, child: _salaryTab(list)),
+                      RefreshIndicator(onRefresh: _loadSupervisors, child: _eodTab(list)),
+                    ],
+                  ),
           ),
         ],
       ),
     );
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Tab 1: Attendance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── Tab 1: Attendance ─────────────────────────
 
   Widget _attendanceTab(List<Map<String, dynamic>> list) {
     int count(bool Function(String s) test) =>
@@ -752,7 +770,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     );
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Tab 2: Salary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── Tab 2: Salary ─────────────────────────
 
   Widget _salaryTab(List<Map<String, dynamic>> list) {
     final totalPayroll = list.fold<num>(
@@ -761,7 +779,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     );
     final avgWage = list.isEmpty
         ? 0
-        : list.fold<num>(0, (s, m) => s + (m['dailyWage'] as num)) / list.length;
+        : list.fold<num>(0, (s, m) => s + ((m['dailyWage'] as num?) ?? 0)) / list.length;
     final disbursed =
         list.where((m) => (_sal(m)['status'] as String) == 'Disbursed').length;
 
@@ -913,7 +931,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
           const SizedBox(height: 12),
           Row(
             children: [
-              _miniStat('Daily Rate', _inr(m['dailyWage'] as num)),
+              _miniStat('Daily Rate', _inr((m['dailyWage'] as num?) ?? 0)),
               const SizedBox(width: 8),
               _miniStat('Days Present', '${s['daysPresent']}/${s['workingDays']}'),
               const SizedBox(width: 8),
@@ -921,8 +939,8 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
               const SizedBox(width: 8),
               _miniStat(
                 'Advances',
-                _inr(s['advances'] as num),
-                color: (s['advances'] as num) > 0 ? AppColors.error : null,
+                _inr((s['advances'] as num?) ?? 0),
+                color: ((s['advances'] as num?) ?? 0) > 0 ? AppColors.error : null,
               ),
             ],
           ),
@@ -1002,7 +1020,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
                       ),
                     ),
                     Text(
-                      '${m['name']} â€¢ ${s['cycle']}',
+                      '${m['name']} • ${s['cycle']}',
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textSecondary,
@@ -1021,9 +1039,9 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
           _kv('Days absent (unpaid)', '${s['daysAbsent']}'),
           _kv('Approved OT hours', '${s['otHours']}'),
           _sectionTitle('Earnings', Icons.add_circle_outline_rounded),
-          _kv('Daily wage rate', _inr(m['dailyWage'] as num)),
-          _kv('Base earnings', _inr(s['baseEarned'] as num)),
-          _kv('OT earnings (â‚¹${m['otRate']}/hr)', _inr(s['otEarned'] as num)),
+          _kv('Daily wage rate', _inr((m['dailyWage'] as num?) ?? 0)),
+          _kv('Base earnings', _inr((s['baseEarned'] as num?) ?? 0)),
+          _kv('OT earnings (?${m['otRate'] ?? 0}/hr)', _inr((s['otEarned'] as num?) ?? 0)),
           _sectionTitle('Deductions', Icons.remove_circle_outline_rounded),
           _kv(
             'Advances recovered',
@@ -1049,10 +1067,23 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
             height: 48,
             child: ElevatedButton.icon(
               onPressed: canPay
-                  ? () {
+                  ? () async {
+                      final siteId = (m['siteId'] ?? '').toString();
+                      final net = (s['netPayable'] as num?) ?? 0;
+                      if (siteId.isNotEmpty && net > 0) {
+                        try {
+                          await _repo.createWorkerPayment(siteId, {
+                            'workerId': m['id'],
+                            'amount': net,
+                            'kind': 'salary',
+                            'note': 'Supervisor salary disbursement',
+                          });
+                        } catch (_) {}
+                      }
+                      if (!mounted || !ctx.mounted) return;
                       setState(() => s['status'] = 'Disbursed');
                       Navigator.pop(ctx);
-                      _toast('Salary of ${_inr(s['netPayable'] as num)} paid to ${m['name']}');
+                      _toast('Salary of ${_inr(net)} paid to ${m['name']}');
                     }
                   : null,
               icon: Icon(
@@ -1080,7 +1111,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
     });
   }
 
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Tab 3: EOD Reports â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ───────────────────────── Tab 3: EOD Reports ─────────────────────────
 
   Widget _eodTab(List<Map<String, dynamic>> list) {
     final approved =
@@ -1195,7 +1226,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
               border: Border.all(color: _line),
             ),
             child: Text(
-              tasks.first,
+              tasks.isEmpty ? 'No report details submitted yet.' : tasks.first,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1270,7 +1301,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
                       ),
                     ),
                     Text(
-                      '${e['reportId']} â€¢ ${e['date']}',
+                      '${e['reportId']} • ${e['date']}',
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textSecondary,
@@ -1283,7 +1314,7 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
             ],
           ),
           const SizedBox(height: 12),
-          _iconText(Icons.person_rounded, '${m['name']} â€¢ ${m['role']}'),
+          _iconText(Icons.person_rounded, '${m['name']} • ${m['role']}'),
           const SizedBox(height: 4),
           _iconText(Icons.apartment_rounded, e['site'] as String),
           const SizedBox(height: 4),
@@ -1354,10 +1385,17 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
             height: 48,
             child: ElevatedButton.icon(
               onPressed: canApprove
-                  ? () {
+                  ? () async {
+                      final repId = (e['reportId'] ?? '').toString();
+                      if (repId.isNotEmpty && repId != '�') {
+                        try {
+                          await _repo.reviewDailyReport(repId, 'reviewed');
+                        } catch (_) {}
+                      }
+                      if (!mounted || !ctx.mounted) return;
                       setState(() => e['status'] = 'Approved');
                       Navigator.pop(ctx);
-                      _toast('EOD report ${e['reportId']} approved');
+                      _toast('EOD report $repId approved');
                     }
                   : null,
               icon: Icon(
@@ -1383,420 +1421,5 @@ class _SupervisorManagementViewState extends State<SupervisorManagementView>
         ],
       );
     });
-  }
-
-  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ dummy data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-  List<Map<String, dynamic>> _buildSupervisors() {
-    return <Map<String, dynamic>>[
-      {
-        'id': 'SUP-001',
-        'name': 'Rajesh V. Verma',
-        'role': 'Senior Civil & Structural Lead',
-        'site': 'Prestige Tower B (Bengaluru)',
-        'phone': '+91 98765 43210',
-        'experience': '8 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'active',
-        'baseMonthlySalary': 42000,
-        'dailyWage': 1615,
-        'otRate': 202,
-        'activeSiteWorkforce': 42,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': '07:55 AM',
-          'checkOut': '05:30 PM',
-          'status': 'Present',
-          'otHours': 1.5,
-          'location': '12.9279Â° N, 77.6761Â° E (Within Site Perimeter)',
-          'workersPresent': 42,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 25,
-          'halfDays': 0,
-          'daysAbsent': 1,
-          'otHours': 16.5,
-          'baseEarned': 40375,
-          'otEarned': 3333,
-          'advances': 5000,
-          'deductions': 1200,
-          'netPayable': 37508,
-          'status': 'Approved',
-          'paymentMode': 'NEFT (HDFC000182749)',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261130-001',
-          'date': '2026-11-30',
-          'site': 'Prestige Tower B, Floor 8',
-          'weather': 'Sunny / 28Â°C',
-          'tasks': [
-            'Completed 450 sq.ft of 200mm solid concrete block masonry on Floor 8 West Wing.',
-            'Internal 1:4 cement sand plastering completed for Units 801 and 802 (320 sq.m).',
-            'Electrical conduit grooving & GI box embedding verified by MEP consultant.',
-          ],
-          'manpower': {
-            'total': 42,
-            'masons': 14,
-            'helpers': 20,
-            'barBenders': 4,
-            'electricians': 4,
-          },
-          'materials': [
-            {'item': 'OPC 53 Grade Cement', 'qty': 48, 'unit': 'bags'},
-            {'item': 'Manufactured Sand (M-Sand)', 'qty': 1.5, 'unit': 'brass'},
-            {'item': '200mm Solid Concrete Blocks', 'qty': 650, 'unit': 'pieces'},
-          ],
-          'equipment': [
-            {'equipment': 'Passenger & Material Hoist', 'hours': 6.5},
-            {'equipment': 'Concrete Pan Mixer', 'hours': 4.0},
-          ],
-          'safety':
-              'Zero accidents. Morning toolbox talk conducted on edge protection & safety harnesses at 08:15 AM.',
-          'blockers':
-              'Minor delay of 40 mins due to 3-phase power tripping at 11:30 AM.',
-          'status': 'Approved',
-        },
-      },
-      {
-        'id': 'SUP-002',
-        'name': 'Anand Kulkarni',
-        'role': 'Concrete & Shuttering In-charge',
-        'site': 'Infyle Logistics Park (Hyderabad)',
-        'phone': '+91 98123 45678',
-        'experience': '6 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'active',
-        'baseMonthlySalary': 38000,
-        'dailyWage': 1461,
-        'otRate': 182,
-        'activeSiteWorkforce': 35,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': '08:05 AM',
-          'checkOut': 'Active on site',
-          'status': 'Present',
-          'otHours': 0.0,
-          'location': '17.3850Â° N, 78.4867Â° E (Site Main Gate)',
-          'workersPresent': 35,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 24,
-          'halfDays': 0,
-          'daysAbsent': 2,
-          'otHours': 12.0,
-          'baseEarned': 35064,
-          'otEarned': 2184,
-          'advances': 4000,
-          'deductions': 1000,
-          'netPayable': 32248,
-          'status': 'Pending Approval',
-          'paymentMode': 'Direct Bank Transfer',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261130-002',
-          'date': '2026-11-30',
-          'site': 'Warehouse Section B - Grade Slab',
-          'weather': 'Humid / 31Â°C',
-          'tasks': [
-            'Erection of 12mm waterproof plywood formwork for plinth tie beams Grid 4 to 9.',
-            'Application of shuttering oil and leveling checking with auto-level instrument.',
-            'Pre-pour checklist cleared with client QA/QC inspector.',
-          ],
-          'manpower': {
-            'total': 35,
-            'carpenters': 12,
-            'helpers': 18,
-            'barBenders': 5,
-          },
-          'materials': [
-            {'item': 'Waterproof Shuttering Ply (12mm)', 'qty': 42, 'unit': 'sheets'},
-            {'item': 'Formwork Tie Rods & Clamps', 'qty': 120, 'unit': 'sets'},
-            {'item': 'Shuttering Release Oil', 'qty': 35, 'unit': 'litres'},
-          ],
-          'equipment': [
-            {'equipment': 'Mobile Tower Scaffolding', 'hours': 8.0},
-          ],
-          'safety':
-              'All carpenters wore safety helmets, safety shoes, and gloves. Scaffolding tagged green.',
-          'blockers':
-              'None. Ready for M25 concrete casting tomorrow morning at 07:00 AM.',
-          'status': 'Submitted',
-        },
-      },
-      {
-        'id': 'SUP-003',
-        'name': 'Vikram Singh Rathore',
-        'role': 'Masonry & Finishing In-charge',
-        'site': 'Prestige Tower B (Bengaluru)',
-        'phone': '+91 97654 32109',
-        'experience': '5 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'active',
-        'baseMonthlySalary': 35000,
-        'dailyWage': 1346,
-        'otRate': 168,
-        'activeSiteWorkforce': 28,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': '08:35 AM',
-          'checkOut': '05:45 PM',
-          'status': 'Late (35 mins)',
-          'otHours': 0.5,
-          'location': '12.9281Â° N, 77.6759Â° E (Tower B Lobby)',
-          'workersPresent': 28,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 23,
-          'halfDays': 1,
-          'daysAbsent': 2,
-          'otHours': 8.0,
-          'baseEarned': 31631,
-          'otEarned': 1344,
-          'advances': 3000,
-          'deductions': 800,
-          'netPayable': 29175,
-          'status': 'Approved',
-          'paymentMode': 'UPI Payout',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261129-003',
-          'date': '2026-11-29',
-          'site': 'Prestige Tower B, Floors 4 to 6 Staircases',
-          'weather': 'Partly Cloudy / 26Â°C',
-          'tasks': [
-            'External balcony parapet wall plastering with waterproofing compound admixture.',
-            'Staircase railing MS anchor baseplates grouting with non-shrink grout.',
-            'Curing ponding test for floor 5 sunken slab toilets.',
-          ],
-          'manpower': {
-            'total': 28,
-            'masons': 10,
-            'helpers': 14,
-            'welders': 4,
-          },
-          'materials': [
-            {'item': 'Fosroc GP2 Non-Shrink Grout', 'qty': 12, 'unit': 'bags'},
-            {'item': 'Integral Waterproofing Liquid', 'qty': 20, 'unit': 'litres'},
-            {'item': 'River Sand (Washed)', 'qty': 1.0, 'unit': 'brass'},
-          ],
-          'equipment': [
-            {'equipment': 'Portable Welding Machine (250A)', 'hours': 5.5},
-          ],
-          'safety':
-              'Hot work permit issued for baseplate welding. Fire extinguisher placed on site.',
-          'blockers':
-              'Water pressure low on 6th floor line from 02:00 PM to 03:30 PM.',
-          'status': 'Approved',
-        },
-      },
-      {
-        'id': 'SUP-004',
-        'name': 'Mohammed Farooq',
-        'role': 'MEP & Electrical Works Lead',
-        'site': 'Brigade Tech Zone (Bengaluru)',
-        'phone': '+91 98451 23987',
-        'experience': '7 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'active',
-        'baseMonthlySalary': 40000,
-        'dailyWage': 1538,
-        'otRate': 192,
-        'activeSiteWorkforce': 18,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': '08:00 AM',
-          'checkOut': 'Active on site',
-          'status': 'On Duty (Inspection)',
-          'otHours': 2.0,
-          'location': '12.9845Â° N, 77.7291Â° E (Server Hall Grid C)',
-          'workersPresent': 18,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 26,
-          'halfDays': 0,
-          'daysAbsent': 0,
-          'otHours': 20.0,
-          'baseEarned': 40000,
-          'otEarned': 3840,
-          'advances': 0,
-          'deductions': 1200,
-          'netPayable': 42640,
-          'status': 'Disbursed',
-          'paymentMode': 'NEFT (SBI00049281)',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261130-004',
-          'date': '2026-11-30',
-          'site': 'Brigade Tech Zone - 2nd Floor Data Center',
-          'weather': 'Indoor Air Conditioned / 24Â°C',
-          'tasks': [
-            'Installed 180 meters of perforated GI cable trays (300mm x 50mm) on ceiling trapeze hangers.',
-            'Earthing strip interconnection using 25x3mm copper flats with exothermically welded joints.',
-            'Insulation resistance (Megger) test conducted on primary feeder cables (Result: >1000 MÎ©).',
-          ],
-          'manpower': {
-            'total': 18,
-            'electricians': 8,
-            'helpers': 8,
-            'safetySupervisor': 2,
-          },
-          'materials': [
-            {'item': 'Perforated GI Cable Tray (300mm)', 'qty': 60, 'unit': 'meters'},
-            {'item': 'Copper Earthing Strip (25x3mm)', 'qty': 45, 'unit': 'meters'},
-            {'item': 'M10 Threaded Rods & Drop-in Anchors', 'qty': 80, 'unit': 'sets'},
-          ],
-          'equipment': [
-            {'equipment': 'Scissor Lift (Electric)', 'hours': 7.0},
-            {'equipment': 'Digital Megger Tester', 'hours': 3.0},
-          ],
-          'safety':
-              'Lockout/Tagout (LOTO) protocols strictly followed for sub-station switchgear.',
-          'blockers': 'None. Project is 2 days ahead of master schedule.',
-          'status': 'Approved',
-        },
-      },
-      {
-        'id': 'SUP-005',
-        'name': 'Pradeep Jena',
-        'role': 'Rebar & Bar Bending In-charge',
-        'site': 'Infyle Logistics Park (Hyderabad)',
-        'phone': '+91 99371 88234',
-        'experience': '4 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'active',
-        'baseMonthlySalary': 32000,
-        'dailyWage': 1230,
-        'otRate': 154,
-        'activeSiteWorkforce': 22,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': '08:00 AM',
-          'checkOut': '01:00 PM',
-          'status': 'Half Day',
-          'otHours': 0.0,
-          'location': '17.3855Â° N, 78.4870Â° E (Rebar Yard)',
-          'workersPresent': 22,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 21,
-          'halfDays': 2,
-          'daysAbsent': 3,
-          'otHours': 6.0,
-          'baseEarned': 27060,
-          'otEarned': 924,
-          'advances': 6000,
-          'deductions': 500,
-          'netPayable': 21484,
-          'status': 'Pending Approval',
-          'paymentMode': 'Direct Bank Transfer',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261128-005',
-          'date': '2026-11-28',
-          'site': 'Rebar Fabrication Yard - Block C Columns',
-          'weather': 'Dry / 32Â°C',
-          'tasks': [
-            'Cut and bend 4.2 metric tonnes of 20mm & 16mm TMT Fe550D rebar per Bar Bending Schedule (BBS).',
-            'Prefabricated 16 column cage units (size: 450mm x 600mm, height: 4.8m).',
-            'Tied stirrups with 8mm rings at 100mm c/c spacing using double annealed binding wire.',
-          ],
-          'manpower': {
-            'total': 22,
-            'barBenders': 14,
-            'helpers': 8,
-          },
-          'materials': [
-            {'item': 'TMT Rebar Fe550D (20mm)', 'qty': 2.4, 'unit': 'tonnes'},
-            {'item': 'TMT Rebar Fe550D (16mm)', 'qty': 1.8, 'unit': 'tonnes'},
-            {'item': 'GI Binding Wire (18 Gauge)', 'qty': 45, 'unit': 'kg'},
-          ],
-          'equipment': [
-            {'equipment': 'Automatic Rebar Bending Machine', 'hours': 6.5},
-            {'equipment': 'Rebar Cutting Machine', 'hours': 5.0},
-          ],
-          'safety':
-              'Mandatory cut-resistant gloves & face shields worn during rebar shearing.',
-          'blockers':
-              'Bending machine motor belt replaced after minor wear; 20 min downtime.',
-          'status': 'Approved',
-        },
-      },
-      {
-        'id': 'SUP-006',
-        'name': 'Dinesh Chandra Pal',
-        'role': 'Site Safety & Quality Inspector',
-        'site': 'Godrej Horizon High-Rise (Pune)',
-        'phone': '+91 98230 45612',
-        'experience': '9 Years',
-        'avatar': 'assets/manager/supervisor.png',
-        'status': 'on_leave',
-        'baseMonthlySalary': 45000,
-        'dailyWage': 1730,
-        'otRate': 216,
-        'activeSiteWorkforce': 0,
-        'attendance': {
-          'date': '2026-11-30',
-          'checkIn': 'â€”',
-          'checkOut': 'â€”',
-          'status': 'On Leave',
-          'otHours': 0.0,
-          'location': 'Authorized Leave (Annual Leave)',
-          'workersPresent': 0,
-        },
-        'salary': {
-          'cycle': 'November 2026',
-          'workingDays': 26,
-          'daysPresent': 20,
-          'halfDays': 0,
-          'daysAbsent': 6,
-          'otHours': 4.0,
-          'baseEarned': 34600,
-          'otEarned': 864,
-          'advances': 2000,
-          'deductions': 1500,
-          'netPayable': 31964,
-          'status': 'Approved',
-          'paymentMode': 'NEFT (ICIC0002819)',
-        },
-        'eodReport': {
-          'reportId': 'EOD-20261126-006',
-          'date': '2026-11-26',
-          'site': 'Godrej Horizon - Site-wide Safety Audit',
-          'weather': 'Moderate / 25Â°C',
-          'tasks': [
-            'Comprehensive safety audit conducted across all 14 active building floors and basement.',
-            'Inspected 120 perimeter safety net anchors and safety harness lifeline ropes.',
-            'Conducted testing of earthing resistance across all site electrical distribution boards.',
-          ],
-          'manpower': {
-            'total': 120,
-            'auditedSupervisors': 6,
-            'safetyStewards': 4,
-          },
-          'materials': [
-            {'item': 'Caution / Danger Barricade Tape', 'qty': 4, 'unit': 'rolls'},
-            {'item': 'Safety Signage Boards (IS 9457)', 'qty': 18, 'unit': 'pieces'},
-          ],
-          'equipment': [
-            {'equipment': 'Digital Earth Resistance Tester', 'hours': 4.0},
-          ],
-          'safety':
-              'Issued 2 safety improvement notices for missing toe-boards on 11th floor staging.',
-          'blockers':
-              'None. Both non-conformances resolved and verified within 2 hours.',
-          'status': 'Approved',
-        },
-      },
-    ];
   }
 }
