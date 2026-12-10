@@ -10,6 +10,7 @@ class ApiClient {
   static bool isLoggingOut = false;
   static bool _isHandling401 = false;
   static VoidCallback? onUnauthorized;
+  static bool get useDummyApi => ApiConfig.useDummyApi;
 
   static const _storage = FlutterSecureStorage();
 
