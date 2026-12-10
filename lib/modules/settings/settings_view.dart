@@ -77,6 +77,46 @@ class SettingsView extends StatelessWidget {
     );
   }
 
+  void _openSingleFieldSheet(
+    BuildContext context,
+    SettingsController ctrl, {
+    required String title,
+    required String label,
+    required String initialValue,
+    required String fieldKey,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    final textCtrl = TextEditingController(text: initialValue);
+
+    showPortalSheet(
+      context,
+      title: title,
+      subtitle: 'Update your account contact details',
+      builder: (ctx) => Column(
+        children: [
+          TextField(
+            controller: textCtrl,
+            keyboardType: keyboardType,
+            decoration: InputDecoration(labelText: label, isDense: true),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () async {
+                final val = textCtrl.text.trim();
+                if (val.isEmpty) return;
+                Navigator.pop(ctx);
+                await ctrl.updateProfile({fieldKey: val});
+              },
+              child: const Text('Save'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openChangePasswordSheet(BuildContext context, SettingsController ctrl) {
     final curCtrl = TextEditingController();
     final nextCtrl = TextEditingController();
@@ -288,11 +328,59 @@ class SettingsView extends StatelessWidget {
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.mail_outline_rounded, size: 20),
+                    title: const Text('Change email', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _openSingleFieldSheet(
+                      context,
+                      ctrl,
+                      title: 'Change email',
+                      label: 'Email',
+                      initialValue: email,
+                      fieldKey: 'email',
+                      keyboardType: TextInputType.emailAddress,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.phone_outlined, size: 20),
+                    title: const Text('Change phone number', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _openSingleFieldSheet(
+                      context,
+                      ctrl,
+                      title: 'Change phone number',
+                      label: 'Phone number',
+                      initialValue: phone,
+                      fieldKey: 'phone',
+                      keyboardType: TextInputType.phone,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.lock_outline_rounded, size: 20),
                     title: const Text('Change or update password', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _openChangePasswordSheet(context, ctrl),
                   ),
+                ],
+              ),
+            ),
+
+            // Quick Access Roles (matches HTML SettingsScreen)
+            SectionCard(
+              title: 'Quick access',
+              child: Column(
+                children: [
+                  _roleRow('Viewer', 'gray', 'Can view: Home, Hiring, Projects, Accounts, Settings'),
+                  const Divider(height: 12),
+                  _roleRow('Editor', 'blue', 'Can edit: Home, Hiring, Projects, Accounts, Settings'),
+                  const Divider(height: 12),
+                  _roleRow('Admin', 'primary', 'Full access: Home, Hiring, Projects, Accounts, Settings'),
                 ],
               ),
             ),
@@ -375,6 +463,8 @@ class SettingsView extends StatelessWidget {
                 children: [
                   _legalTile(context, 'Help centre', 'Guides, contact and common questions',
                       'Need a hand with attendance, wages, cashbook or hiring? Write to support@buildhire.in and we reply within a working day.'),
+                  _legalTile(context, 'About', 'BuildHire · Infyle Company Portal',
+                      'BuildHire is a site-management workspace for contractors, hiring, site operations, accounts and reporting.'),
                   _legalTile(context, 'Privacy policy', 'How your data is handled',
                       'Data is stored securely and synced according to your API configuration.'),
                   _legalTile(context, 'Copyright policy', 'Content and branding usage',
@@ -433,6 +523,21 @@ class SettingsView extends StatelessWidget {
         ),
       );
     });
+  }
+
+  Widget _roleRow(String role, String tone, String desc) {
+    return Row(
+      children: [
+        StatusPill.tone(role, tone),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            desc,
+            style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _legalTile(BuildContext context, String title, String subtitle, String body) {

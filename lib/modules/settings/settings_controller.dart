@@ -46,6 +46,8 @@ class SettingsController extends GetxController {
         });
         teamBySite.assignAll(mapped);
       }
+    } catch (e) {
+      debugPrint('Error loading settings: $e');
     } finally {
       loading.value = false;
     }

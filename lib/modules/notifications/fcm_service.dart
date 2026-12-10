@@ -1,13 +1,14 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import 'package:companyconstructionandsitemanagement/core/constants/app_colors.dart';
 
-import 'package:firebase_messaging/firebase_messaging.dart';
-
 /// FCM Service - handles push notifications
 class FcmService {
-  final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  FirebaseMessaging? get _messaging =>
+      Firebase.apps.isEmpty ? null : FirebaseMessaging.instance;
 
   final String? initialRoute;
   final String? chatId;
@@ -16,8 +17,11 @@ class FcmService {
 
   /// Initialize FCM and request permissions
   Future<void> init() async {
+    final messaging = _messaging;
+    if (messaging == null) return;
+
     // Request permission for iOS
-    await _messaging.requestPermission(
+    await messaging.requestPermission(
       alert: true,
       badge: true,
       sound: true,
@@ -25,7 +29,7 @@ class FcmService {
 
     // Get initial message (terminated state)
     final RemoteMessage? initialMessage =
-        await FirebaseMessaging.instance.getInitialMessage();
+        await messaging.getInitialMessage();
 
     if (initialMessage != null) {
       await _handleMessage(initialMessage);
@@ -38,13 +42,13 @@ class FcmService {
     FirebaseMessaging.onMessageOpenedApp.listen(_onMessageOpenedApp);
 
     // Get token
-    final String? token = await _messaging.getToken();
+    final String? token = await messaging.getToken();
     if (token != null) {
       await _saveToken(token);
     }
 
     // Listen for token refresh
-    _messaging.onTokenRefresh.listen(_onTokenRefresh);
+    messaging.onTokenRefresh.listen(_onTokenRefresh);
   }
 
   /// Save token to secure storage
@@ -101,15 +105,15 @@ class FcmService {
 
   /// Get current FCM token
   Future<String?> getToken() async {
-    return await _messaging.getToken();
+    return await _messaging?.getToken();
   }
 
   /// Subscribe to a topic
   Future<void> subscribeToTopic(String topic) async {
-    await _messaging.subscribeToTopic(topic);
+    await _messaging?.subscribeToTopic(topic);
   }
 
   /// Unsubscribe from a topic
   Future<void> unsubscribeFromTopic(String topic) async {
-    await _messaging.unsubscribeFromTopic(topic);
+    await _messaging?.unsubscribeFromTopic(topic);
   }}

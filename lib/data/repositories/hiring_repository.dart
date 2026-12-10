@@ -969,6 +969,26 @@ class HiringRepository {
     return _unwrapMap(r.data);
   }
 
+  Future<Map<String, dynamic>> markAllNotificationsRead() async {
+    if (_dummy) {
+      for (final n in _store.notifications) {
+        n['read'] = true;
+      }
+      return {'success': true, 'message': 'All notifications marked read'};
+    }
+    final r = await _client.dio.patch('/notifications/read-all');
+    return _unwrapMap(r.data);
+  }
+
+  Future<Map<String, dynamic>> deleteNotification(String id) async {
+    if (_dummy) {
+      _store.notifications.removeWhere((n) => n['id'].toString() == id);
+      return {'success': true, 'message': 'Notification deleted', 'id': id};
+    }
+    final r = await _client.dio.delete('/notifications/$id');
+    return _unwrapMap(r.data);
+  }
+
   // ===================== FOLLOWED COMPANIES CRUD =====================
 
   List<String> getFollowedCompanies() => _store.followedCompanies;

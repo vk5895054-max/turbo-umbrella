@@ -3,6 +3,8 @@ import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/formatters.dart';
+import '../projects/projects_controller.dart';
 import '../tenders/company_work_card.dart';
 import '../tenders/create_edit_tender_sheet.dart';
 import '../tenders/tender_applications_view.dart';
@@ -13,11 +15,15 @@ import 'feed_controller.dart';
 class CompanyHomeFeedView extends StatelessWidget {
   final VoidCallback onSwitchToWork;
   final VoidCallback onOpenProfile;
+  final VoidCallback? onSwitchToProjects;
+  final VoidCallback? onSwitchToAccounts;
 
   const CompanyHomeFeedView({
     super.key,
     required this.onSwitchToWork,
     required this.onOpenProfile,
+    this.onSwitchToProjects,
+    this.onSwitchToAccounts,
   });
 
   String _formatTime(dynamic rawDate) {
@@ -501,6 +507,12 @@ class CompanyHomeFeedView extends StatelessWidget {
                 ),
               ),
 
+              // Live Site Operations KPI Strip (matches HTML HomeScreen)
+              if (Get.isRegistered<ProjectsController>())
+                SliverToBoxAdapter(
+                  child: _buildSiteKpiStrip(Get.find<ProjectsController>()),
+                ),
+
               // Filter Chips Row (All Updates, Work Packages, Community, My Posts)
               SliverToBoxAdapter(
                 child: Padding(
@@ -979,6 +991,91 @@ class CompanyHomeFeedView extends StatelessWidget {
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               color: selected ? AppColors.primary : AppColors.textSecondary,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSiteKpiStrip(ProjectsController projCtrl) {
+    final cashNet = projCtrl.cashEntries.fold<int>(
+      0,
+      (sum, e) {
+        final amt = (e['amount'] as num?)?.toInt() ?? 0;
+        if (e['kind'] == 'income') return sum + amt;
+        if (e['kind'] == 'expense') return sum - amt;
+        return sum;
+      },
+    );
+    final marked = projCtrl.totalWorkersMarkedToday;
+    final present = projCtrl.totalWorkersPresentToday;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          _siteKpiCell(
+            'Active sites',
+            '${projCtrl.activeSitesCount}/${projCtrl.sites.length}',
+            onSwitchToProjects,
+          ),
+          _siteKpiCell(
+            'On site',
+            marked == 0 ? '—' : '$present/$marked',
+            onSwitchToProjects,
+          ),
+          _siteKpiCell(
+            'Requests',
+            '${projCtrl.openMaterialRequestsCount}',
+            onSwitchToProjects,
+          ),
+          _siteKpiCell(
+            'Cash',
+            AppFormatters.compactInr(cashNet),
+            onSwitchToAccounts,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _siteKpiCell(String label, String val, VoidCallback? onTap) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+          child: Column(
+            children: [
+              Text(
+                label.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textMuted,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                val,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.dark,
+                ),
+              ),
+            ],
           ),
         ),
       ),
