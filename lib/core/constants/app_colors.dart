@@ -17,6 +17,8 @@ class AppColors {
   static const Color surface = Colors.white;
   static const Color border = Color(0xFFE5E7EB);
 
+  static const Color companyPrimary = Color(0xFFF7B532);
+
   static const Color success = Color(0xFF16A34A);
   static const Color successSoft = Color(0xFFDCFCE7);
   static const Color warning = Color(0xFFD97706);
@@ -25,4 +27,13 @@ class AppColors {
   static const Color errorSoft = Color(0xFFFEE2E2);
   static const Color info = Color(0xFF2563EB);
   static const Color infoSoft = Color(0xFFEFF6FF);
+  static const Color card = Color(0xFFEFF6FF);
+  static const Color companyPrimaryDark = Color(0xFFD99B1E);
+  static const Color companyTagBackground = Color(0xFFFFFBEB);
+  static const Color peachBackground = Color(0xFFEBF3FE);
+  static const Color peachText = Color(0xFF1D4ED8);
+  static const Color companyTagText = Color(0xFFB45309);
+  static const Color companyPrimaryLight = Color(0xFFFFFBEB);
+  static const Color companyBorder = Color(0xFFFBE4B4);
+
 }

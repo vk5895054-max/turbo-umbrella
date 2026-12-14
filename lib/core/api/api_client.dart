@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
 
 import '../constants/api_config.dart';
+import '../../core/utils/app_logger.dart'; // 👈 add
 
 class ApiClient {
   static String? accessToken;
@@ -11,6 +12,10 @@ class ApiClient {
   static bool _isHandling401 = false;
   static VoidCallback? onUnauthorized;
   static bool get useDummyApi => ApiConfig.useDummyApi;
+
+  /// 👇 Turn all logs on/off from anywhere: ApiClient.enableLogs = false;
+  static bool get enableLogs => AppLog.enabled;
+  static set enableLogs(bool value) => AppLog.enabled = value;
 
   static const _storage = FlutterSecureStorage();
 
@@ -32,6 +37,7 @@ class ApiClient {
     _isHandling401 = false;
     accessToken = token;
     instance.dio.options.headers['Authorization'] = 'Bearer $token';
+    AppLog.d('AUTH', 'Auth token set');
   }
 
   static Future<void> clearSession() async {
@@ -39,7 +45,10 @@ class ApiClient {
     instance.dio.options.headers.remove('Authorization');
     try {
       await _storage.deleteAll();
-    } catch (_) {}
+      AppLog.d('AUTH', 'Session cleared');
+    } catch (e) {
+      AppLog.e('AUTH', 'Failed to clear storage: $e');
+    }
   }
 
   ApiClient._()
@@ -51,7 +60,11 @@ class ApiClient {
             headers: const {'Content-Type': 'application/json'},
           ),
         ) {
-    dio.interceptors.add(
+    // Initial value comes from config (see step 3)
+    AppLog.enabled = ApiConfig.enableLogs;
+
+    // 1) Auth interceptor
+  dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           final isPublic = _isPublicAuthPath(options.path);
@@ -63,6 +76,7 @@ class ApiClient {
           }
 
           if (isLoggingOut) {
+            AppLog.d('AUTH', 'Rejected ${options.path}: logging out');
             return handler.reject(
               DioException(
                 requestOptions: options,
@@ -77,10 +91,12 @@ class ApiClient {
             token = await _storage.read(key: 'accessToken');
             if (token != null && token.isNotEmpty) {
               accessToken = token;
+              AppLog.d('AUTH', 'Token restored from secure storage');
             }
           }
 
           if (token == null || token.isEmpty) {
+            AppLog.e('AUTH', 'Rejected ${options.path}: no active session token');
             return handler.reject(
               DioException(
                 requestOptions: options,
@@ -99,6 +115,7 @@ class ApiClient {
               !isLoggingOut &&
               !_isHandling401) {
             _isHandling401 = true;
+            AppLog.e('AUTH', '401 Unauthorized on ${err.requestOptions.path} → clearing session');
             await clearSession();
             Get.snackbar(
               'Session Expired',
@@ -111,6 +128,9 @@ class ApiClient {
         },
       ),
     );
+
+    // 2) Logger interceptor (added AFTER auth so it sees the final headers)
+    dio.interceptors.add(ApiLogInterceptor());
   }
 
   static final ApiClient instance = ApiClient._();

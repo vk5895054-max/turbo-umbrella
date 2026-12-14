@@ -4,6 +4,10 @@ import 'package:get/get.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
+import '../tenders/company_work_card.dart';
+import '../tenders/create_edit_tender_sheet.dart';
+import '../tenders/tender_applications_view.dart';
+import '../tenders/tender_controller.dart';
 import 'projects_controller.dart';
 import 'site_detail_view.dart';
 
@@ -143,10 +147,31 @@ class ProjectsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<ProjectsController>();
+    final tenderCtrl =
+        Get.isRegistered<TenderController>() ? Get.find<TenderController>() : null;
 
     return Obx(() {
       final list = ctrl.filteredProjects;
       final q = ctrl.searchQuery.value.trim();
+      final qLower = q.toLowerCase();
+      final projectIds = ctrl.projects.map((p) => p['id'].toString()).toSet();
+      final standaloneSites = ctrl.sites.where((s) {
+        final pid = (s['projectId'] ?? '').toString();
+        final inAnyProject = pid.isNotEmpty && projectIds.contains(pid);
+        if (inAnyProject) return false;
+        if (qLower.isEmpty) return true;
+        final name = (s['name'] ?? '').toString().toLowerCase();
+        final loc = (s['location'] ?? '').toString().toLowerCase();
+        return name.contains(qLower) || loc.contains(qLower);
+      }).toList();
+      final tenders = (tenderCtrl?.tenders ?? <Map<String, dynamic>>[]).where((t) {
+        if (qLower.isEmpty) return true;
+        final title = (t['title'] ?? '').toString().toLowerCase();
+        final desc = (t['description'] ?? '').toString().toLowerCase();
+        return title.contains(qLower) || desc.contains(qLower);
+      }).toList();
+      final showInitialSpinner =
+          ctrl.loading.value && list.isEmpty && standaloneSites.isEmpty && tenders.isEmpty;
 
       return Scaffold(
         backgroundColor: AppColors.background,
@@ -203,9 +228,16 @@ class ProjectsView extends StatelessWidget {
             ),
             const Divider(height: 1),
             Expanded(
-              child: RefreshIndicator(
+              child: showInitialSpinner
+                  ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                  : RefreshIndicator(
                 color: AppColors.primary,
-                onRefresh: ctrl.loadAll,
+                onRefresh: () async {
+                  await Future.wait([
+                    ctrl.loadAll(),
+                    if (tenderCtrl != null) tenderCtrl.loadAll(),
+                  ]);
+                },
                 child: ListView(
                   padding: const EdgeInsets.all(14),
                   children: [
@@ -220,6 +252,7 @@ class ProjectsView extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
+                            _kpi('Projects', '${ctrl.projects.length}'),
                             _kpi('Active sites', '${ctrl.activeSitesCount}/${ctrl.sites.length}'),
                             _kpi('Progress', '${ctrl.overallProgress}%'),
                             _kpi(
@@ -228,20 +261,37 @@ class ProjectsView extends StatelessWidget {
                                   ? '—'
                                   : '${ctrl.totalWorkersPresentToday}/${ctrl.totalWorkersMarkedToday}',
                             ),
-                            _kpi('Requests', '${ctrl.openMaterialRequestsCount}'),
+                            if (tenderCtrl != null)
+                              _kpi('Packages', '${tenders.length}')
+                            else
+                              _kpi('Requests', '${ctrl.openMaterialRequestsCount}'),
                           ],
                         ),
                       ),
-                    if (list.isEmpty)
+                    if (list.isEmpty && standaloneSites.isEmpty && tenders.isEmpty)
                       const PortalEmptyState(
                         icon: Icons.folder_off_outlined,
                         title: 'No projects match',
                         subtitle: 'Try a different search term or create a new project.',
                       )
-                    else
+                    else ...[
                       ...list.map((proj) {
                         final pid = proj['id'].toString();
-                        final projSites = ctrl.sites.where((s) => s['projectId'] == pid).toList();
+                        final projSites = ctrl.sites
+                            .where((s) => (s['projectId'] ?? '').toString() == pid)
+                            .toList();
+                        final subtitleParts = [
+                          if ((proj['client'] ?? proj['description'] ?? '')
+                              .toString()
+                              .trim()
+                              .isNotEmpty)
+                            (proj['client'] ?? proj['description']).toString().trim(),
+                          if ((proj['location'] ?? '').toString().trim().isNotEmpty)
+                            proj['location'].toString().trim(),
+                        ];
+                        final subtitleText = subtitleParts.isNotEmpty
+                            ? subtitleParts.join(' · ')
+                            : 'Company project';
                         final avgProgress = projSites.isEmpty
                             ? 0
                             : (projSites.fold<int>(0, (s, x) => s + ((x['progress'] as num?)?.toInt() ?? 0)) /
@@ -293,7 +343,9 @@ class ProjectsView extends StatelessWidget {
                                       children: [
                                         Text((proj['name'] ?? '').toString(),
                                             style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: AppColors.dark)),
-                                        Text('${proj['client']} · ${proj['location']}',
+                                        Text(subtitleText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary)),
                                       ],
                                     ),
@@ -390,6 +442,102 @@ class ProjectsView extends StatelessWidget {
                           ),
                         );
                       }),
+                      if (standaloneSites.isNotEmpty) ...[
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4, bottom: 8),
+                          child: Text(
+                            'Standalone Sites',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.dark),
+                          ),
+                        ),
+                        ...standaloneSites.map((s) {
+                          final sid = s['id'].toString();
+                          final isActive = s['status'] == 'active';
+                          return InkWell(
+                            onTap: () => Get.to(() => SiteDetailView(siteId: sid)),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                (s['name'] ?? '').toString(),
+                                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            StatusPill.tone(isActive ? 'Active' : 'On hold', isActive ? 'green' : 'amber'),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text((s['location'] ?? '').toString(),
+                                            style: const TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                                      ],
+                                    ),
+                                  ),
+                                  Text('${s['progress'] ?? 0}%',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_outlined, size: 17, color: AppColors.textMuted),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => _openSiteSheet(context, ctrl, '', existing: s),
+                                  ),
+                                  const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textMuted),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                      if (tenderCtrl != null && tenders.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 8),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Work Packages & Tenders',
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.dark),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => CreateEditTenderSheet.show(),
+                                icon: const Icon(Icons.add_rounded, size: 16),
+                                label: const Text('New Tender'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        ...tenders.map((t) {
+                          final tid = (t['id'] ?? '').toString();
+                          return CompanyWorkCard(
+                            tender: t,
+                            onEdit: () => CreateEditTenderSheet.show(initialTender: t),
+                            onViewBids: () => Get.to(
+                              () => TenderApplicationsView(
+                                tenderId: tid,
+                                tenderTitle: (t['title'] ?? 'Tender').toString(),
+                                tenderStatus: (t['status'] ?? 'open').toString(),
+                              ),
+                            ),
+                            onCloseTender: () => tenderCtrl.closeTender(tid),
+                            onCancelTender: () => tenderCtrl.cancelTender(tid),
+                          );
+                        }),
+                      ],
+                    ],
                   ],
                 ),
               ),

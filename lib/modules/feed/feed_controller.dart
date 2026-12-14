@@ -12,7 +12,7 @@ class FeedController extends GetxController {
 
   final loading = true.obs;
   final posts = <Map<String, dynamic>>[].obs;
-  final selectedFilter = 0.obs; // 0: All, 1: Work Packages, 2: Community, 3: My Posts
+  final selectedFilter = 0.obs; // 0: All Posts, 1: My Posts
   final savedWorkIds = <String>{}.obs;
   final currentUserId = RxnString();
 
@@ -33,6 +33,9 @@ class FeedController extends GetxController {
   Future<void> loadPosts() async {
     loading.value = true;
     try {
+      if (currentUserId.value == null || currentUserId.value!.isEmpty) {
+        currentUserId.value = await _storage.read(key: 'userId');
+      }
       final data = await _repo.getFeedPosts();
       posts.assignAll(data);
     } catch (_) {
@@ -40,6 +43,13 @@ class FeedController extends GetxController {
     } finally {
       loading.value = false;
     }
+  }
+
+  List<Map<String, dynamic>> get visiblePosts {
+    if (selectedFilter.value == 1) {
+      return posts.where(isMyPost).toList();
+    }
+    return posts;
   }
 
   bool isMyPost(Map<String, dynamic> post) {

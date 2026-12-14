@@ -64,7 +64,6 @@ class CompanyRegisterView extends StatelessWidget {
                           switch (controller.signupStep.value) {
                             0 => 'Company Registration',
                             1 => 'Verify Phone Number',
-                            2 => 'Set Account Password',
                             _ => 'Company Registration',
                           },
                           style: const TextStyle(
@@ -96,7 +95,6 @@ class CompanyRegisterView extends StatelessWidget {
                             switch (step) {
                               0 => 'Create Company Account',
                               1 => 'Verify Your Phone',
-                              2 => 'Secure Your Account',
                               _ => 'Company Sign Up',
                             },
                             style: const TextStyle(
@@ -109,9 +107,8 @@ class CompanyRegisterView extends StatelessWidget {
                           const SizedBox(height: 6),
                           Text(
                             switch (step) {
-                              0 => 'Register your company to post tenders and hire verified subcontractors.',
+                              0 => 'Sign up with your mobile number and verify the OTP to create your company account.',
                               1 => 'Enter the 6-digit SMS code sent to your mobile number.',
-                              2 => 'Set a strong password, then complete your company details.',
                               _ => '',
                             },
                             style: const TextStyle(
@@ -132,7 +129,6 @@ class CompanyRegisterView extends StatelessWidget {
 
                           if (step == 0) _step1PhoneInfo(controller),
                           if (step == 1) _step2Otp(controller),
-                          if (step == 2) _step3Password(controller),
                         ],
                       );
                     }),
@@ -149,11 +145,9 @@ class CompanyRegisterView extends StatelessWidget {
   Widget _stepProgress(int current) {
     return Row(
       children: [
-        _stepCircle(0, current, 'Company Info', Icons.business_rounded),
+        _stepCircle(0, current, 'Mobile Number', Icons.phone_android_rounded),
         _stepLine(0, current),
         _stepCircle(1, current, 'Verify Phone', Icons.sms_outlined),
-        _stepLine(1, current),
-        _stepCircle(2, current, 'Set Password', Icons.lock_rounded),
       ],
     );
   }
@@ -249,23 +243,6 @@ class CompanyRegisterView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Company / Organization Name *',
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller.regNameCtrl,
-          decoration: const InputDecoration(
-            hintText: 'e.g. Apex Builders Pvt Ltd',
-            prefixIcon: Icon(Icons.business_rounded, color: AppColors.textMuted, size: 20),
-          ),
-        ),
-        const SizedBox(height: 16),
         const Text(
           'Mobile Number *',
           style: TextStyle(
@@ -476,139 +453,4 @@ class CompanyRegisterView extends StatelessWidget {
     );
   }
 
-  Widget _step3Password(AuthController controller) {
-    final phone = AuthController.normalizePhone(controller.regPhoneCtrl.text);
-    final loading = controller.regLoading.value;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppColors.successSoft,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.success.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'Verified: +91 $phone',
-                style: const TextStyle(color: Color(0xFF065F46), fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        const Text(
-          'New Password *',
-          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller.regPassCtrl,
-          obscureText: controller.obscurePass.value,
-          decoration: InputDecoration(
-            hintText: 'Create a strong password',
-            prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20, color: AppColors.textMuted),
-            suffixIcon: IconButton(
-              icon: Icon(
-                controller.obscurePass.value ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                color: AppColors.textMuted,
-              ),
-              onPressed: () => controller.obscurePass.toggle(),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Password Requirements:',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 6),
-              _rule('At least 8 characters long', controller.hasMinLength.value),
-              _rule('At least one uppercase letter (A-Z)', controller.hasUppercase.value),
-              _rule('At least one lowercase letter (a-z)', controller.hasLowercase.value),
-              _rule('At least one number (0-9)', controller.hasDigit.value),
-              _rule('At least one special character (!@#\$%^&*)', controller.hasSpecialChar.value),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        const Text(
-          'Confirm Password *',
-          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller.regConfirmPassCtrl,
-          obscureText: controller.obscureConfirm.value,
-          decoration: InputDecoration(
-            hintText: 'Re-enter your password',
-            prefixIcon: const Icon(Icons.lock_reset_rounded, size: 20, color: AppColors.textMuted),
-            suffixIcon: IconButton(
-              icon: Icon(
-                controller.obscureConfirm.value ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                color: AppColors.textMuted,
-              ),
-              onPressed: () => controller.obscureConfirm.toggle(),
-            ),
-          ),
-        ),
-        const SizedBox(height: 22),
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: ElevatedButton(
-            onPressed: loading ? null : controller.completeSignupSetPassword,
-            child: loading
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                  )
-                : const Text('Complete Registration & Continue'),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _rule(String label, bool ok) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Icon(
-            ok ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-            size: 15,
-            color: ok ? AppColors.success : AppColors.textMuted,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: ok ? AppColors.dark : AppColors.textMuted,
-                fontWeight: ok ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

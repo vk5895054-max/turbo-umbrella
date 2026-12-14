@@ -26,14 +26,29 @@ class HiringView extends StatelessWidget {
     'Electrical',
   ];
 
+  static const _categories = [
+    'Engineers',
+    'Operators',
+    'Drivers',
+    'Supervisors',
+    'Technicians',
+  ];
+
+  static const _jobTypes = ['Full-time', 'Part-time', 'Contract'];
+
+  // ───────────────────────── JOB SHEET ─────────────────────────
   void _openPostJobSheet(BuildContext context, HiringController ctrl, {Map<String, dynamic>? existing}) {
     final titleCtrl = TextEditingController(text: existing?['title']?.toString() ?? '');
     final locCtrl = TextEditingController(text: existing?['location']?.toString() ?? '');
-    final salaryCtrl = TextEditingController(text: existing?['salary']?.toString() ?? '');
-    final expCtrl = TextEditingController(text: existing?['experience']?.toString() ?? '');
+    final salaryCtrl = TextEditingController(text: _formatSalary(existing?['salary']));
+    final expCtrl = TextEditingController(text: _formatExperience(existing?['experience']));
     final descCtrl = TextEditingController(text: existing?['description']?.toString() ?? '');
-    var category = existing?['category']?.toString() ?? 'Engineers';
-    var type = existing?['type']?.toString() ?? 'Full-time';
+
+    var category = existing == null ? 'Engineers' : _jobCategory(existing);
+    var type = existing == null ? 'Full-time' : _jobType(existing);
+    // A dropdown crashes if its value is not one of its items
+    if (!_categories.contains(category)) category = _categories.first;
+    if (!_jobTypes.contains(type)) type = _jobTypes.first;
 
     showPortalSheet(
       context,
@@ -76,10 +91,9 @@ class HiringView extends StatelessWidget {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: category,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Category'),
-                    items: const ['Engineers', 'Operators', 'Drivers', 'Supervisors', 'Technicians']
-                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                        .toList(),
+                    items: _categories.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
                     onChanged: (v) => setSheetState(() => category = v ?? category),
                   ),
                 ),
@@ -87,10 +101,9 @@ class HiringView extends StatelessWidget {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: type,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Type'),
-                    items: const ['Full-time', 'Part-time', 'Contract']
-                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                        .toList(),
+                    items: _jobTypes.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
                     onChanged: (v) => setSheetState(() => type = v ?? type),
                   ),
                 ),
@@ -136,6 +149,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── WORK SHEET ─────────────────────────
   void _openPostWorkSheet(BuildContext context, HiringController ctrl, {Map<String, dynamic>? existing}) {
     final titleCtrl = TextEditingController(text: existing?['title']?.toString() ?? '');
     final locCtrl = TextEditingController(text: existing?['location']?.toString() ?? '');
@@ -143,6 +157,7 @@ class HiringView extends StatelessWidget {
     final budgetCtrl = TextEditingController(text: existing?['budget']?.toString() ?? '');
     final durCtrl = TextEditingController(text: existing?['duration']?.toString() ?? '');
     var trade = existing?['trade']?.toString() ?? 'Brickwork';
+    if (!_trades.contains(trade)) trade = _trades.first;
 
     showPortalSheet(
       context,
@@ -152,7 +167,7 @@ class HiringView extends StatelessWidget {
         builder: (_, setSheetState) => Column(
           children: [
             DropdownButtonFormField<String>(
-              initialValue: _trades.contains(trade) ? trade : _trades.first,
+              initialValue: trade,
               decoration: const InputDecoration(labelText: 'Trade'),
               items: _trades.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
               onChanged: (v) => setSheetState(() => trade = v ?? trade),
@@ -231,6 +246,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── APPLICANT CHAT ─────────────────────────
   void _openApplicantChat(BuildContext context, HiringController ctrl, Map<String, dynamic> thread) {
     final key = thread['key'].toString();
     final msgCtrl = TextEditingController();
@@ -322,6 +338,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── BUILD ─────────────────────────
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.isRegistered<HiringController>()
@@ -358,7 +375,8 @@ class HiringView extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              '${ctrl.activeJobsCount} active jobs · ${ctrl.openWorkPostsCount} open work · ${tenderCtrl.tenders.length} tenders',
+                              '${ctrl.activeJobsCount} active jobs · ${ctrl.openWorkPostsCount} open work · ${tenderCtrl.tenders.length} tenders'
+                              '${ctrl.pendingApplicationsCount > 0 ? ' · ${ctrl.pendingApplicationsCount} new application${ctrl.pendingApplicationsCount == 1 ? '' : 's'}' : ''}',
                               style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
                             ),
                           ],
@@ -384,7 +402,10 @@ class HiringView extends StatelessWidget {
                   const SizedBox(height: 10),
                   SegmentedBar<int>(
                     value: tab,
-                    onChanged: (v) => ctrl.selectedTab.value = v,
+                    onChanged: (v) {
+                      ctrl.selectedTab.value = v;
+                      if (v != 2) ctrl.refreshApplications();
+                    },
                     options: [
                       (0, 'Jobs (${ctrl.jobs.length})'),
                       (1, 'Subcontract (${ctrl.workPosts.length + tenderCtrl.tenders.length})'),
@@ -461,6 +482,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── JOBS TAB ─────────────────────────
   Widget _buildJobsTab(BuildContext context, HiringController ctrl) {
     if (ctrl.jobs.isEmpty) {
       return ListView(
@@ -474,6 +496,7 @@ class HiringView extends StatelessWidget {
         ],
       );
     }
+
     return ListView.builder(
       padding: const EdgeInsets.all(14),
       itemCount: ctrl.jobs.length,
@@ -483,7 +506,14 @@ class HiringView extends StatelessWidget {
         final apps = ctrl.applicantsForJob(jid);
         final shortlisted = apps.where((a) => a['status'] == 'shortlisted').length;
         final hired = apps.where((a) => a['status'] == 'hired').length;
-        final active = j['status'] == 'active';
+        // The API sends "published" for live jobs
+        final active = j['status'] == 'active' || j['status'] == 'published';
+        final title = (j['title'] ?? '').toString();
+        final location = (j['location'] ?? '').toString();
+        final salary = _formatSalary(j['salary']);
+        final type = _jobType(j);
+        final experience = _formatExperience(j['experience']);
+        const grey = TextStyle(fontSize: 12, color: AppColors.textSecondary);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -503,7 +533,7 @@ class HiringView extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          (j['title'] ?? '').toString(),
+                          title,
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
@@ -517,7 +547,7 @@ class HiringView extends StatelessWidget {
                             const SizedBox(width: 3),
                             Expanded(
                               child: Text(
-                                (j['location'] ?? '').toString(),
+                                location,
                                 style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
                               ),
                             ),
@@ -542,13 +572,14 @@ class HiringView extends StatelessWidget {
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 4,
                 children: [
                   Text(
-                    (j['salary'] ?? '').toString(),
+                    salary,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.success),
                   ),
-                  Text('• ${j['type']}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                  Text('• ${j['experience']}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  Text('• $type', style: grey),
+                  Text('• $experience', style: grey),
                 ],
               ),
               const SizedBox(height: 8),
@@ -562,14 +593,9 @@ class HiringView extends StatelessWidget {
                 child: ElevatedButton(
                   onPressed: () => Get.to(
                     () => ApplicantManagementView(
-                      title: (j['title'] ?? '').toString(),
-                      meta: [
-                        (j['location'] ?? '').toString(),
-                        (j['salary'] ?? '').toString(),
-                        (j['type'] ?? '').toString(),
-                        (j['experience'] ?? '').toString(),
-                      ],
-                      postedAt: (j['postedDate'] ?? '').toString(),
+                      title: title,
+                      meta: [location, salary, type, experience],
+                      postedAt: _postedText(j),
                       descriptionLabel: 'About this role',
                       description: (j['description'] ?? '').toString(),
                       closed: j['status'] == 'closed',
@@ -587,7 +613,7 @@ class HiringView extends StatelessWidget {
                       ),
                       chatKeyPrefix: 'job:$jid',
                       chatSeed:
-                          "Hi, I've applied for the ${j['title']} role. Could we discuss the site and salary details?",
+                          "Hi, I've applied for the $title role. Could we discuss the site and salary details?",
                     ),
                   ),
                   child: const Text('Manage applications'),
@@ -600,6 +626,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── SUBCONTRACT TAB ─────────────────────────
   Widget _buildSubcontractTab(
     BuildContext context,
     HiringController ctrl,
@@ -756,6 +783,7 @@ class HiringView extends StatelessWidget {
     );
   }
 
+  // ───────────────────────── CHATS TAB ─────────────────────────
   Widget _buildChatsTab(
     BuildContext context,
     HiringController ctrl,
@@ -902,4 +930,40 @@ class HiringView extends StatelessWidget {
       ],
     );
   }
+}
+
+// ───────────────────────── JOB FORMATTERS ─────────────────────────
+// {min: 8, max: 8, unit: /day}  ->  ₹8/day
+String _formatSalary(dynamic s) {
+  if (s is! Map) return (s ?? '').toString();
+  final min = s['min'], max = s['max'];
+  final unit = s['unit'] ?? '';
+  if (min == null && max == null) return 'Not specified';
+  if (min == null || max == null || min == max) return '₹${min ?? max}$unit';
+  return '₹$min - ₹$max$unit';
+}
+
+// {min: 0, max: 5, unit: years}  ->  0-5 years
+String _formatExperience(dynamic e) {
+  if (e is! Map) return (e ?? '').toString();
+  final min = e['min'] ?? 0, max = e['max'];
+  final unit = e['unit'] ?? 'years';
+  if (max == null || min == max) return '$min $unit';
+  return '$min-$max $unit';
+}
+
+String _jobType(Map j) =>
+    (j['type'] ?? j['employmentType'] ?? j['projectType'] ?? 'Full-time').toString();
+
+String _jobCategory(Map j) {
+  final skills = j['skills'];
+  final first = skills is List && skills.isNotEmpty ? skills.first : null;
+  return (j['category'] ?? first ?? 'Engineers').toString();
+}
+
+String _postedText(Map j) {
+  final days = j['postedDaysAgo'];
+  if (days == null) return (j['postedDate'] ?? '').toString();
+  if (days == 0) return 'Today';
+  return days == 1 ? '1 day ago' : '$days days ago';
 }

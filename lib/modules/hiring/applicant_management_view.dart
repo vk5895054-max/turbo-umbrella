@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/app_logger.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
 import 'hiring_controller.dart';
+import 'widgets/company_applicant_review_sheet.dart';
 
 class ApplicantManagementView extends StatefulWidget {
   final String title;
@@ -16,7 +18,8 @@ class ApplicantManagementView extends StatefulWidget {
   final bool closed;
   final VoidCallback onToggleStatus;
   final List<Map<String, dynamic>> Function() getApplicants;
-  final Future<void> Function(String applicantId, String nextStatus) onStatusChange;
+  final Future<void> Function(String applicantId, String nextStatus)
+  onStatusChange;
   final String chatKeyPrefix;
   final String chatSeed;
 
@@ -37,10 +40,13 @@ class ApplicantManagementView extends StatefulWidget {
   });
 
   @override
-  State<ApplicantManagementView> createState() => _ApplicantManagementViewState();
+  State<ApplicantManagementView> createState() =>
+      _ApplicantManagementViewState();
 }
 
 class _ApplicantManagementViewState extends State<ApplicantManagementView> {
+  static const _tag = 'APPLICANTS';
+
   String _filter = 'all';
   bool _descExpanded = false;
   late bool _isClosed;
@@ -50,6 +56,10 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
   void initState() {
     super.initState();
     _isClosed = widget.closed;
+    AppLog.d(
+      _tag,
+      'opened title="${widget.title}" chatKeyPrefix=${widget.chatKeyPrefix} closed=$_isClosed applicants=${widget.getApplicants().length}',
+    );
   }
 
   static const _stages = [
@@ -59,11 +69,29 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
     ('rejected', 'Rejected', 'red'),
   ];
 
+  /// Wraps the status-change API call with logging.
+  Future<void> _changeStatus(String applicantId, String nextStatus) async {
+    AppLog.d(_tag, 'status change → id=$applicantId next=$nextStatus');
+    try {
+      await widget.onStatusChange(applicantId, nextStatus);
+      AppLog.d(_tag, 'status change OK id=$applicantId next=$nextStatus');
+    } catch (e, st) {
+      AppLog.e(
+        _tag,
+        'status change FAILED id=$applicantId next=$nextStatus: $e\n$st',
+      );
+      rethrow; // keeps existing behaviour
+    }
+  }
+
   void _openApplicantProfile(Map<String, dynamic> app) {
+    AppLog.d(_tag, 'open profile id=${app['id']} status=${app['status']}');
     final name = (app['name'] ?? '').toString();
     final headline = (app['headline'] ?? '').toString();
     final status = (app['status'] ?? 'applied').toString();
-    final tone = _stages.firstWhere((s) => s.$1 == status, orElse: () => _stages.first).$3;
+    final tone = _stages
+        .firstWhere((s) => s.$1 == status, orElse: () => _stages.first)
+        .$3;
 
     showPortalSheet(
       context,
@@ -79,7 +107,10 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 backgroundColor: AppColors.primary,
                 child: Text(
                   AppFormatters.initials(name),
-                  style: const TextStyle(fontWeight: FontWeight.w900, color: Colors.white),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -87,8 +118,20 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                    Text(headline, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      headline,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -103,11 +146,14 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
             ),
             child: Column(
               children: [
-                _dlRow('Experience', (app['experience'] ?? '').toString()),
+                _dlRow(
+                  'Experience',
+                  (_experienceLabel(app['experienceYears'])).toString(),
+                ),
                 const Divider(height: 1),
                 _dlRow('Location', (app['location'] ?? '').toString()),
                 const Divider(height: 1),
-                _dlRow('Applied', (app['appliedDate'] ?? '').toString()),
+                _dlRow('Applied', (timeAgoIST(app['appliedDate'])).toString()),
                 if ((app['note'] ?? '').toString().isNotEmpty) ...[
                   const Divider(height: 1),
                   _dlRow('Quote', (app['note'] ?? '').toString()),
@@ -115,7 +161,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 const Divider(height: 1),
                 _dlRow('Phone', (app['phone'] ?? '').toString()),
                 const Divider(height: 1),
-                _dlRow('Email', (app['email'] ?? '').toString()),
+                _dlRow('Email', (orNA(app['email'])).toString()),
               ],
             ),
           ),
@@ -126,7 +172,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               child: ElevatedButton.icon(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  await widget.onStatusChange(app['id'].toString(), 'shortlisted');
+                  await _changeStatus(app['id'].toString(), 'shortlisted');
                 },
                 icon: const Icon(Icons.check_rounded, size: 18),
                 label: const Text('Shortlist applicant'),
@@ -138,7 +184,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               child: OutlinedButton.icon(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  await widget.onStatusChange(app['id'].toString(), 'rejected');
+                  await _changeStatus(app['id'].toString(), 'rejected');
                 },
                 icon: const Icon(Icons.close_rounded, size: 18),
                 label: const Text('Reject'),
@@ -148,7 +194,9 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.dark),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.dark,
+                ),
                 onPressed: () {
                   Navigator.pop(ctx);
                   _openChatModal(app);
@@ -162,10 +210,12 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.success,
+                    ),
                     onPressed: () async {
                       Navigator.pop(ctx);
-                      await widget.onStatusChange(app['id'].toString(), 'hired');
+                      await _changeStatus(app['id'].toString(), 'hired');
                     },
                     icon: const Icon(Icons.check_rounded, size: 18),
                     label: const Text('Hire'),
@@ -176,7 +226,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                   child: OutlinedButton.icon(
                     onPressed: () async {
                       Navigator.pop(ctx);
-                      await widget.onStatusChange(app['id'].toString(), 'rejected');
+                      await _changeStatus(app['id'].toString(), 'rejected');
                     },
                     icon: const Icon(Icons.close_rounded, size: 18),
                     label: const Text('Reject'),
@@ -188,7 +238,9 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.dark),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.dark,
+                ),
                 onPressed: () {
                   Navigator.pop(ctx);
                   _openChatModal(app);
@@ -203,7 +255,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               child: OutlinedButton.icon(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  await widget.onStatusChange(app['id'].toString(), 'shortlisted');
+                  await _changeStatus(app['id'].toString(), 'shortlisted');
                 },
                 icon: const Icon(Icons.undo_rounded, size: 18),
                 label: const Text('Move back to shortlist'),
@@ -215,7 +267,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               child: OutlinedButton.icon(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  await widget.onStatusChange(app['id'].toString(), 'shortlisted');
+                  await _changeStatus(app['id'].toString(), 'shortlisted');
                 },
                 icon: const Icon(Icons.undo_rounded, size: 18),
                 label: const Text('Move back to shortlist'),
@@ -229,6 +281,7 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
 
   void _openChatModal(Map<String, dynamic> app) {
     final chatKey = '${widget.chatKeyPrefix}:${app['id']}';
+    AppLog.d(_tag, 'open chat chatKey=$chatKey');
     final msgCtrl = TextEditingController();
     _hiringCtrl.loadApplicantChat(chatKey, seed: widget.chatSeed);
 
@@ -267,14 +320,21 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                   final m = msgs[i];
                   final isMe = m['from'] == 'me';
                   return Align(
-                    alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                    alignment: isMe
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     child: Container(
                       constraints: const BoxConstraints(maxWidth: 260),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: isMe ? AppColors.primary : Colors.white,
                         borderRadius: BorderRadius.circular(12),
-                        border: isMe ? null : Border.all(color: AppColors.border),
+                        border: isMe
+                            ? null
+                            : Border.all(color: AppColors.border),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,7 +351,9 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                             (m['time'] ?? '').toString(),
                             style: TextStyle(
                               fontSize: 9.5,
-                              color: isMe ? Colors.white70 : AppColors.textMuted,
+                              color: isMe
+                                  ? Colors.white70
+                                  : AppColors.textMuted,
                             ),
                           ),
                         ],
@@ -317,10 +379,18 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
               const SizedBox(width: 8),
               IconButton(
                 style: IconButton.styleFrom(backgroundColor: AppColors.primary),
-                icon: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                icon: const Icon(
+                  Icons.send_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
                 onPressed: () {
                   final text = msgCtrl.text.trim();
                   if (text.isEmpty) return;
+                  AppLog.d(
+                    _tag,
+                    'send chat msg chatKey=$chatKey len=${text.length}',
+                  );
                   msgCtrl.clear();
                   _hiringCtrl.sendApplicantMessage(chatKey, text);
                 },
@@ -332,12 +402,107 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
     );
   }
 
+  void _openReviewSheet(Map<String, dynamic> app) {
+    AppLog.d(_tag, 'open review sheet id=${app['id']}');
+    final appData = _toReviewApp(app);
+    CompanyApplicantReviewSheet.show(
+      context,
+      app: appData,
+      onUpdateStatus: _handleStatusUpdate,
+    );
+  }
+
+  Map<String, dynamic> _toReviewApp(Map<String, dynamic> a) {
+    // The API returns the job details nested or flat
+    final job = a['job'] is Map
+        ? a['job']
+        : {'title': a['jobTitle'] ?? a['title'] ?? 'Site Job'};
+    final user = a['user'] is Map
+        ? a['user']
+        : {
+            'id': a['userId'],
+            'name': a['name'],
+            'fullName': a['name'],
+            'phone': a['phone'],
+            'resumeUrl': a['resumeUrl'],
+            'documents': a['documents'],
+          };
+
+    final result = <String, dynamic>{
+      ...a,
+      'userId': user['id']?.toString() ?? a['userId']?.toString(),
+      'user': {...user, 'fullName': user['name'] ?? user['fullName']},
+      'job': job,
+      'experienceYears': a['experienceYears'] ?? a['experience'],
+      'resumeUrl': user['resumeUrl'] ?? a['resumeUrl'],
+      'status': a['status'] ?? 'applied',
+    };
+
+    if (result['userId'] == null) {
+      AppLog.e(
+        _tag,
+        '_toReviewApp: applicant id=${a['id']} has no userId (docs fetch will be skipped)',
+      );
+    }
+    AppLog.d(
+      _tag,
+      '_toReviewApp id=${a['id']} nested(user=${a['user'] is Map}, job=${a['job'] is Map}) keys=${a.keys.toList()}',
+    );
+    return result;
+  }
+
+  void _handleStatusUpdate(
+    String appId,
+    String status, {
+    String? remarks,
+    Map<String, dynamic>? app,
+  }) {
+    AppLog.d(
+      _tag,
+      'handleStatusUpdate appId=$appId status=$status remarksLen=${remarks?.length ?? 0}',
+    );
+
+    // Update local state
+    setState(() {
+      final apps = widget.getApplicants();
+      final i = apps.indexWhere(
+        (a) => (a['id'] ?? a['_id'])?.toString() == appId,
+      );
+      if (i != -1) {
+        apps[i]['status'] = status == 'hired' ? 'hired' : status;
+        if (remarks != null && remarks.isNotEmpty) {
+          apps[i]['reviewRemarks'] = remarks;
+        }
+      } else {
+        AppLog.e(
+          _tag,
+          'handleStatusUpdate: appId=$appId not found in local list',
+        );
+      }
+    });
+
+    // Call the actual status change API
+    _changeStatus(appId, status);
+
+    final label = status == 'hired' ? 'hired' : status;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Applicant $label'),
+        backgroundColor: AppColors.success,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Widget _dlRow(String k, String v) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       child: Row(
         children: [
-          Text(k, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+          Text(
+            k,
+            style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -374,7 +539,10 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                     widget.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ],
@@ -392,11 +560,17 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
             padding: const EdgeInsets.only(right: 10),
             child: TextButton.icon(
               onPressed: () {
+                AppLog.d(
+                  _tag,
+                  'toggle job status: closed $_isClosed → ${!_isClosed}',
+                );
                 setState(() => _isClosed = !_isClosed);
                 widget.onToggleStatus();
               },
               icon: Icon(
-                _isClosed ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+                _isClosed
+                    ? Icons.lock_open_rounded
+                    : Icons.lock_outline_rounded,
                 size: 16,
               ),
               label: Text(_isClosed ? 'Reopen' : 'Close'),
@@ -432,7 +606,8 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                   if (widget.description.length > 110) ...[
                     const SizedBox(height: 6),
                     GestureDetector(
-                      onTap: () => setState(() => _descExpanded = !_descExpanded),
+                      onTap: () =>
+                          setState(() => _descExpanded = !_descExpanded),
                       child: Text(
                         _descExpanded ? 'Show less' : 'Read more',
                         style: const TextStyle(
@@ -459,10 +634,16 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 };
                 return Expanded(
                   child: GestureDetector(
-                    onTap: () => setState(() => _filter = selected ? 'all' : st.$1),
+                    onTap: () {
+                      AppLog.d(_tag, 'filter ${selected ? 'cleared' : st.$1}');
+                      setState(() => _filter = selected ? 'all' : st.$1);
+                    },
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 3),
-                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: bg,
                         borderRadius: BorderRadius.circular(12),
@@ -512,7 +693,10 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 ),
                 if (_filter != 'all')
                   GestureDetector(
-                    onTap: () => setState(() => _filter = 'all'),
+                    onTap: () {
+                      AppLog.d(_tag, 'filter cleared');
+                      setState(() => _filter = 'all');
+                    },
                     child: const Text(
                       'Clear filter',
                       style: TextStyle(
@@ -537,8 +721,11 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                 final tone = _stages
                     .firstWhere((s) => s.$1 == st, orElse: () => _stages.first)
                     .$3;
+                final isWorkApp = widget.chatKeyPrefix.startsWith('work:');
                 return InkWell(
-                  onTap: () => _openApplicantProfile(a),
+                  onTap: () => isWorkApp
+                      ? _openReviewSheet(a)
+                      : _openApplicantProfile(a),
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -554,7 +741,9 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                           radius: 18,
                           backgroundColor: const Color(0xFFF3F4F6),
                           child: Text(
-                            AppFormatters.initials((a['name'] ?? '').toString()),
+                            AppFormatters.initials(
+                              (a['name'] ?? '').toString(),
+                            ),
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
@@ -576,7 +765,11 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                                 ),
                               ),
                               Text(
-                                '${a['headline']} · ${a['experience']}',
+                                (int.tryParse('${a['experienceYears']}') ??
+                                            0) ==
+                                        0
+                                    ? 'Fresher'
+                                    : '${a['experienceYears']} ${a['experienceYears'].toString() == '1' ? 'year' : 'years'} experience',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -585,7 +778,8 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                                 ),
                               ),
                               Text(
-                                'Applied ${a['appliedDate']}${(a['note'] ?? '').toString().isNotEmpty ? ' · ${a['note']}' : ''}',
+                                'Applied ${timeAgoIST(a['appliedDate'])}'
+                                '${(a['note'] ?? '').toString().isNotEmpty ? ' · ${a['note']}' : ''}',
                                 style: const TextStyle(
                                   fontSize: 10.5,
                                   color: AppColors.textMuted,
@@ -596,7 +790,11 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
                         ),
                         StatusPill.tone(st, tone),
                         const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textMuted),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: AppColors.textMuted,
+                        ),
                       ],
                     ),
                   ),
@@ -607,4 +805,60 @@ class _ApplicantManagementViewState extends State<ApplicantManagementView> {
       }),
     );
   }
+}
+
+String timeAgoIST(dynamic value) {
+  if (value == null) return '';
+  var parsed = DateTime.tryParse(value.toString());
+  if (parsed == null) return value.toString();
+
+  // If the backend sends a date without "Z" or an offset, treat it as UTC
+  if (!parsed.isUtc) {
+    parsed = DateTime.utc(
+      parsed.year,
+      parsed.month,
+      parsed.day,
+      parsed.hour,
+      parsed.minute,
+      parsed.second,
+    );
+  }
+
+  const ist = Duration(hours: 5, minutes: 30);
+  final date = parsed.add(ist);
+  final now = DateTime.now().toUtc().add(ist);
+
+  final diff = now.difference(date);
+  if (diff.isNegative || diff.inMinutes < 1) return 'Just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
+
+  // Compare calendar days in IST so "yesterday" is always 1 day ago
+  final days = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+
+  if (days == 0) {
+    final h = diff.inHours;
+    return '$h ${h == 1 ? 'hour' : 'hours'} ago';
+  }
+  if (days < 30) return '$days ${days == 1 ? 'day' : 'days'} ago';
+  if (days < 365) {
+    final m = days ~/ 30;
+    return '$m ${m == 1 ? 'month' : 'months'} ago';
+  }
+  final y = days ~/ 365;
+  return '$y ${y == 1 ? 'year' : 'years'} ago';
+}
+
+String _experienceLabel(dynamic value) {
+  final years = int.tryParse('$value') ?? 0;
+  if (years == 0) return 'Fresher';
+  return '$years ${years == 1 ? 'year' : 'years'} experience';
+}
+
+String orNA(dynamic value) {
+  final text = (value ?? '').toString().trim();
+  return text.isEmpty ? 'N/A' : text;
 }

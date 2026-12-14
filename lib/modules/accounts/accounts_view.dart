@@ -3,16 +3,58 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/csv_export_helper.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
+import '../projects/attendance_widgets.dart';
 import 'accounts_controller.dart';
 
 class AccountsView extends StatelessWidget {
   const AccountsView({super.key});
 
+  int _toInt(dynamic v) =>
+      v is num ? v.round() : (double.tryParse((v ?? '0').toString()) ?? 0).round();
+
   void _copyAndNotify(String title, String text) {
     Clipboard.setData(ClipboardData(text: text));
     Get.snackbar(title, 'Copied to clipboard', snackPosition: SnackPosition.BOTTOM);
+  }
+
+  Widget _exportShareBar({
+    required VoidCallback onDownloadCsv,
+    required VoidCallback onShareSummary,
+    required VoidCallback onShareCsv,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+            onPressed: onDownloadCsv,
+            icon: const Icon(Icons.download_rounded, size: 14),
+            label: const Text('Download CSV', style: TextStyle(fontSize: 10.5), overflow: TextOverflow.ellipsis),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+            onPressed: onShareSummary,
+            icon: const Icon(Icons.share_outlined, size: 14),
+            label: const Text('Share summary', style: TextStyle(fontSize: 10.5), overflow: TextOverflow.ellipsis),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+            onPressed: onShareCsv,
+            icon: const Icon(Icons.ios_share_rounded, size: 14),
+            label: const Text('Share CSV', style: TextStyle(fontSize: 10.5), overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ],
+    );
   }
 
   void _openAddCashModal(BuildContext context, AccountsController ctrl, String kind) {
@@ -162,7 +204,7 @@ class AccountsView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text((entry['kind'] ?? '').toString().toUpperCase(), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                Text(AppFormatters.inr((entry['amount'] as num?) ?? 0), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                Text(AppFormatters.inr(_toInt(entry['amount'])), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
                 Text('$partyName · ${entry['method']}', style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary)),
               ],
             ),
@@ -281,7 +323,7 @@ class AccountsView extends StatelessWidget {
             crossAxisSpacing: 8,
             childAspectRatio: 2.4,
             children: [
-              _miniBox('Opening', AppFormatters.inr((party['opening'] as num?) ?? 0), AppColors.dark),
+              _miniBox('Opening', AppFormatters.inr(_toInt(party['opening'])), AppColors.dark),
               _miniBox('Received', AppFormatters.inr(received), AppColors.success),
               _miniBox('Paid', AppFormatters.inr(paid), AppColors.error),
               _miniBox('Balance', AppFormatters.inr(balance), balance < 0 ? AppColors.error : AppColors.dark),
@@ -310,7 +352,7 @@ class AccountsView extends StatelessWidget {
               title: Text((e['category'] ?? '').toString(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
               subtitle: Text('${AppFormatters.shortDate(e['date'].toString())} · ${e['method']}', style: const TextStyle(fontSize: 10)),
               trailing: Text(
-                '${isInc ? '+' : '−'}${AppFormatters.inr((e['amount'] as num?) ?? 0)}',
+                '${isInc ? '+' : '−'}${AppFormatters.inr(_toInt(e['amount']))}',
                 style: TextStyle(fontWeight: FontWeight.w800, color: isInc ? AppColors.success : AppColors.error),
               ),
             );
@@ -353,13 +395,13 @@ class AccountsView extends StatelessWidget {
       // Global summary KPIs
       final curMonth = AppFormatters.currentMonthIso();
       var wagesThisMonth = 0;
+      var totalOnSiteToday = 0;
       var markedToday = 0;
       var presentToday = 0;
       final today = AppFormatters.todayIso();
       for (final s in ctrl.activeSites) {
         final sid = s['id'].toString();
         final workers = ctrl.projCtrl.workersBySite[sid] ?? [];
-        final dayAtt = ctrl.projCtrl.attendanceBySite[sid]?[today] ?? {};
         for (final w in workers) {
           wagesThisMonth += ctrl.projCtrl.workerAttendanceSummary(
             siteId: sid,
@@ -368,12 +410,16 @@ class AccountsView extends StatelessWidget {
             endDate: '$curMonth-31',
           )['earned'] ??
               0;
-          final rec = dayAtt[w['id'].toString()];
-          if (rec != null) {
-            markedToday++;
-            if (rec['status'] != 'absent') presentToday++;
+        }
+        for (final item in ctrl.projCtrl.labourByCategoryBySite[sid] ?? const []) {
+          if (AttendanceHelpers.labourItemDate(item).startsWith(curMonth)) {
+            wagesThisMonth += AttendanceHelpers.labourItemCost(item).round();
           }
         }
+        final dayStats = ctrl.projCtrl.siteDayAttendanceStats(sid, today);
+        totalOnSiteToday += (dayStats['total'] as int?) ?? 0;
+        markedToday += (dayStats['marked'] as int?) ?? 0;
+        presentToday += (dayStats['present'] as int?) ?? 0;
       }
 
       var unpaidBillsTotal = 0;
@@ -383,9 +429,9 @@ class AccountsView extends StatelessWidget {
           if (inv['kind'] == 'received' && inv['billPaid'] != true) {
             unpaidBillsCount++;
             unpaidBillsTotal += AppFormatters.calcBillTotal(
-              amount: (inv['amount'] as num?) ?? 0,
-              gstRate: (inv['gstRate'] as num?) ?? 0,
-              transport: (inv['transport'] as num?) ?? 0,
+              amount: _toInt(inv['amount']),
+              gstRate: _toInt(inv['gstRate']),
+              transport: _toInt(inv['transport']),
             );
           }
         }
@@ -486,7 +532,14 @@ class AccountsView extends StatelessWidget {
                         const SizedBox(width: 6),
                         _topKpi('Bills due', AppFormatters.compactInr(unpaidBillsTotal), '$unpaidBillsCount bills', () => ctrl.selectedTab.value = 2, valueColor: unpaidBillsTotal > 0 ? AppColors.error : null),
                         const SizedBox(width: 6),
-                        _topKpi('On site', markedToday == 0 ? '—' : '$presentToday/$markedToday', markedToday == 0 ? 'Not marked' : 'Today', () => ctrl.selectedTab.value = 1),
+                        _topKpi(
+                          'On site',
+                          totalOnSiteToday == 0 ? '—' : '$presentToday/$totalOnSiteToday',
+                          totalOnSiteToday == 0
+                              ? 'No workers'
+                              : '$markedToday/$totalOnSiteToday marked today',
+                          () => ctrl.selectedTab.value = 1,
+                        ),
                       ],
                     ),
                   ),
@@ -578,7 +631,7 @@ class AccountsView extends StatelessWidget {
     var cashNet = 0;
     var bankNet = 0;
     for (final e in allSiteCash) {
-      final amt = (e['amount'] as num?)?.toInt() ?? 0;
+      final amt = _toInt(e['amount']);
       final delta = e['kind'] == 'income' ? amt : e['kind'] == 'expense' ? -amt : 0;
       if (e['method'] == 'cash') {
         cashNet += delta;
@@ -589,16 +642,16 @@ class AccountsView extends StatelessWidget {
     // Opening cash will be fetched from backend API; using 0 as default
     final cashInHand = cashNet;
 
-    final periodIn = periodList.where((e) => e['kind'] == 'income').fold<int>(0, (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0));
-    final periodOut = periodList.where((e) => e['kind'] == 'expense').fold<int>(0, (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0));
+    final periodIn = periodList.where((e) => e['kind'] == 'income').fold<int>(0, (s, e) => s + _toInt(e['amount']));
+    final periodOut = periodList.where((e) => e['kind'] == 'expense').fold<int>(0, (s, e) => s + _toInt(e['amount']));
 
     final partySearchQ = ctrl.partySearch.value.trim().toLowerCase();
     final partyRows = ctrl.projCtrl.parties.map((p) {
       final pid = p['id'].toString();
       final linked = allSiteCash.where((e) => e['partyId'] == pid).toList();
-      final rec = linked.where((e) => e['kind'] == 'income').fold<int>(0, (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0));
-      final paid = linked.where((e) => e['kind'] == 'expense').fold<int>(0, (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0));
-      final bal = ((p['opening'] as num?)?.toInt() ?? 0) - rec + paid;
+      final rec = linked.where((e) => e['kind'] == 'income').fold<int>(0, (s, e) => s + _toInt(e['amount']));
+      final paid = linked.where((e) => e['kind'] == 'expense').fold<int>(0, (s, e) => s + _toInt(e['amount']));
+      final bal = _toInt(p['opening']) - rec + paid;
       return (p, rec, paid, bal, linked);
     }).where((row) {
       if (row.$5.isEmpty) return false;
@@ -673,27 +726,58 @@ class AccountsView extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => _copyAndNotify('CSV Exported', ctrl.buildCashbookCsv(filtered)),
-              icon: const Icon(Icons.download_rounded, size: 15),
-              label: const Text('Export CSV', style: TextStyle(fontSize: 11.5)),
+      _exportShareBar(
+        onDownloadCsv: () {
+          final periodLabel = selMonth == 'all' ? 'All time' : AppFormatters.monthLongYear(selMonth);
+          CsvExportHelper.downloadCsv(
+            fileName: 'cashbook_${selMonth}_${ctrl.selectedSiteId.value}.csv',
+            csvContent: ctrl.buildCashbookCsv(
+              filtered,
+              periodLabel: periodLabel,
+              cashInHand: cashInHand,
+              bankNet: bankNet,
+              periodIn: periodIn,
+              periodOut: periodOut,
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => _copyAndNotify(
-                'Summary Copied',
-                'Cashbook · Cash: ${AppFormatters.inr(cashInHand)} · Bank: ${AppFormatters.inr(bankNet)} · In: ${AppFormatters.inr(periodIn)} · Out: ${AppFormatters.inr(periodOut)}',
-              ),
-              icon: const Icon(Icons.share_outlined, size: 15),
-              label: const Text('Share summary', style: TextStyle(fontSize: 11.5)),
+          );
+        },
+        onShareSummary: () {
+          final periodLabel = selMonth == 'all' ? 'All time' : AppFormatters.monthLongYear(selMonth);
+          CsvExportHelper.shareSummary(
+            title: 'Cashbook Summary ($periodLabel)',
+            summaryText: ctrl.buildCashbookSummaryText(
+              filtered,
+              periodLabel: periodLabel,
+              cashInHand: cashInHand,
+              bankNet: bankNet,
+              periodIn: periodIn,
+              periodOut: periodOut,
             ),
-          ),
-        ],
+          );
+        },
+        onShareCsv: () {
+          final periodLabel = selMonth == 'all' ? 'All time' : AppFormatters.monthLongYear(selMonth);
+          CsvExportHelper.shareCsvWithDetails(
+            title: 'Cashbook CSV & Details ($periodLabel)',
+            summaryText: ctrl.buildCashbookSummaryText(
+              filtered,
+              periodLabel: periodLabel,
+              cashInHand: cashInHand,
+              bankNet: bankNet,
+              periodIn: periodIn,
+              periodOut: periodOut,
+            ),
+            fileName: 'cashbook_${selMonth}_${ctrl.selectedSiteId.value}.csv',
+            csvContent: ctrl.buildCashbookCsv(
+              filtered,
+              periodLabel: periodLabel,
+              cashInHand: cashInHand,
+              bankNet: bankNet,
+              periodIn: periodIn,
+              periodOut: periodOut,
+            ),
+          );
+        },
       ),
       const SizedBox(height: 12),
       SectionCard(
@@ -818,7 +902,7 @@ class AccountsView extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${isInc ? '+' : e['kind'] == 'expense' ? '−' : ''}${AppFormatters.inr((e['amount'] as num?) ?? 0)}',
+                      '${isInc ? '+' : e['kind'] == 'expense' ? '−' : ''}${AppFormatters.inr(_toInt(e['amount']))}',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: isInc ? AppColors.success : AppColors.error),
                     ),
                     const SizedBox(height: 3),
@@ -846,44 +930,36 @@ class AccountsView extends StatelessWidget {
         : period == 'month'
             ? '${anchor.substring(0, 7)}-31'
             : '${anchor.substring(0, 4)}-12-31';
+    final periodLabel = period == 'day'
+        ? AppFormatters.mediumDate(anchor)
+        : period == 'month'
+            ? AppFormatters.monthLongYear(anchor.substring(0, 7))
+            : anchor.substring(0, 4);
 
-    final companyRows = <(Map<String, dynamic>, Map<String, dynamic>, int, int, int)>[];
-    final subRows = <(Map<String, dynamic>, Map<String, dynamic>, int, int, int)>[];
+    final allRows = ctrl.buildAttendanceReportRows(
+      sites: ctrl.activeSites,
+      startDate: start,
+      endDate: end,
+    );
+    final companyRows = allRows.where((r) => r['employer'] == 'company').toList();
+    final subRows = allRows.where((r) => r['employer'] != 'company').toList();
 
-    for (final s in ctrl.activeSites) {
-      final sid = s['id'].toString();
-      final workers = ctrl.projCtrl.workersBySite[sid] ?? [];
-      final pays = ctrl.projCtrl.paymentsBySite[sid] ?? [];
-      for (final w in workers) {
-        final sum = ctrl.projCtrl.workerAttendanceSummary(
-          siteId: sid,
-          worker: w,
-          startDate: start,
-          endDate: end,
-        );
-        final earned = sum['earned'] ?? 0;
-        final paid = pays
-            .where((p) =>
-                p['workerId'] == w['id'] &&
-                (p['date'] ?? '').toString().compareTo(start) >= 0 &&
-                (p['date'] ?? '').toString().compareTo(end) <= 0)
-            .fold<int>(0, (acc, p) => acc + ((p['amount'] as num?)?.toInt() ?? 0));
-        final row = (s, w, earned, paid, earned - paid);
-        if (w['employer'] == 'company') {
-          companyRows.add(row);
-        } else {
-          subRows.add(row);
-        }
-      }
-    }
-
-    final compTotal = companyRows.fold<int>(0, (s, r) => s + r.$3);
-    final subTotal = subRows.fold<int>(0, (s, r) => s + r.$3);
+    final compTotal = companyRows.fold<int>(0, (s, r) => s + _toInt(r['earned']));
+    final subTotal = subRows.fold<int>(0, (s, r) => s + _toInt(r['earned']));
+    final totalPresent = allRows.fold<int>(0, (s, r) => s + _toInt(r['present']));
+    final totalHalf = allRows.fold<int>(0, (s, r) => s + _toInt(r['half']));
+    final totalAbsent = allRows.fold<int>(0, (s, r) => s + _toInt(r['absent']));
+    final totalDue = allRows.fold<int>(0, (s, r) => s + _toInt(r['due']));
+    final csvSlug = period == 'day'
+        ? anchor
+        : period == 'month'
+            ? anchor.substring(0, 7)
+            : anchor.substring(0, 4);
 
     return [
       SectionCard(
-        title: 'Wage report',
-        hint: 'Company, contractor staff and labour cost',
+        title: 'Wage & attendance report',
+        hint: '${allRows.length} staff & labour · $periodLabel',
         child: Column(
           children: [
             SegmentedBar<String>(
@@ -897,15 +973,38 @@ class AccountsView extends StatelessWidget {
               children: [
                 IconButton(icon: const Icon(Icons.chevron_left), onPressed: () => ctrl.shiftWagePeriod(-1)),
                 Text(
-                  period == 'day'
-                      ? AppFormatters.mediumDate(anchor)
-                      : period == 'month'
-                          ? AppFormatters.monthLongYear(anchor.substring(0, 7))
-                          : anchor.substring(0, 4),
+                  periodLabel,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                 ),
                 IconButton(icon: const Icon(Icons.chevron_right), onPressed: () => ctrl.shiftWagePeriod(1)),
               ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(child: _miniBox('Present / Half', '$totalPresent P · $totalHalf H', AppColors.success)),
+                const SizedBox(width: 6),
+                Expanded(child: _miniBox('Absent', '$totalAbsent A', totalAbsent > 0 ? AppColors.error : AppColors.textMuted)),
+                const SizedBox(width: 6),
+                Expanded(child: _miniBox('Net due', AppFormatters.compactInr(totalDue), AppColors.dark)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _exportShareBar(
+              onDownloadCsv: () => CsvExportHelper.downloadCsv(
+                fileName: 'attendance_$csvSlug.csv',
+                csvContent: ctrl.buildAttendanceCsv(allRows, periodLabel: periodLabel),
+              ),
+              onShareSummary: () => CsvExportHelper.shareSummary(
+                title: 'Attendance & Wages ($periodLabel)',
+                summaryText: ctrl.buildAttendanceSummaryText(allRows, periodLabel: periodLabel),
+              ),
+              onShareCsv: () => CsvExportHelper.shareCsvWithDetails(
+                title: 'Attendance & Wages CSV ($periodLabel)',
+                summaryText: ctrl.buildAttendanceSummaryText(allRows, periodLabel: periodLabel),
+                fileName: 'attendance_$csvSlug.csv',
+                csvContent: ctrl.buildAttendanceCsv(allRows, periodLabel: periodLabel),
+              ),
             ),
           ],
         ),
@@ -914,43 +1013,103 @@ class AccountsView extends StatelessWidget {
         title: 'Company staff & labour',
         hint: '${companyRows.length} people',
         trailing: Text(AppFormatters.inr(compTotal), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
-        child: Column(
-          children: companyRows.map((r) {
-            return ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(r.$2['name'].toString(), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-              subtitle: Text('${r.$2['kind']} · ${r.$2['role']} · ${r.$1['name']}', style: const TextStyle(fontSize: 10.5)),
-              trailing: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(AppFormatters.inr(r.$3), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                  Text(
-                    r.$5 > 0 ? '${AppFormatters.compactInr(r.$5)} due' : 'Settled',
-                    style: TextStyle(fontSize: 10, color: r.$5 > 0 ? AppColors.warning : AppColors.success),
-                  ),
-                ],
+        child: companyRows.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Text('No company staff or labour found for selected sites.', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              )
+            : Column(
+                children: companyRows.map((r) {
+                  final earned = _toInt(r['earned']);
+                  final due = _toInt(r['due']);
+                  final p = _toInt(r['present']);
+                  final h = _toInt(r['half']);
+                  final a = _toInt(r['absent']);
+                  final ot = AttendanceHelpers.parseNum(r['otHours']);
+                  final daySt = (r['dayStatus'] ?? 'unmarked').toString();
+                  final otPart = ot > 0 ? ' · ${ot == ot.roundToDouble() ? ot.toInt() : ot}h OT' : '';
+                  final attSub = period == 'day'
+                      ? (daySt == 'full'
+                          ? 'Present$otPart'
+                          : daySt == 'half'
+                              ? 'Half day$otPart'
+                              : daySt == 'absent'
+                                  ? 'Absent'
+                                  : 'Not marked')
+                      : 'P:$p · H:$h · A:$a$otPart';
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            r['name'].toString(),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        StatusPill.tone(
+                          r['kind'] == 'staff' ? 'Staff' : 'Labour',
+                          r['kind'] == 'staff' ? 'blue' : 'amber',
+                        ),
+                      ],
+                    ),
+                    subtitle: Text(
+                      '${r['role']} · ${r['siteName']} · $attSub',
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(AppFormatters.inr(earned), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        Text(
+                          due > 0
+                              ? '${AppFormatters.compactInr(due)} due'
+                              : (earned > 0 ? 'Settled' : attSub),
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: due > 0
+                                ? AppColors.warning
+                                : daySt == 'absent'
+                                    ? AppColors.error
+                                    : AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
               ),
-            );
-          }).toList(),
-        ),
       ),
       SectionCard(
         title: 'Sub-contractor staff & labour',
         hint: '${subRows.length} people',
         trailing: Text(AppFormatters.inr(subTotal), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
-        child: Column(
-          children: subRows.map((r) {
-            return ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(r.$2['name'].toString(), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-              subtitle: Text('${r.$2['contractor'] ?? 'Contractor'} · ${r.$2['role']} · ${r.$1['name']}', style: const TextStyle(fontSize: 10.5)),
-              trailing: Text(AppFormatters.inr(r.$3), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-            );
-          }).toList(),
-        ),
+        child: subRows.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Text('No sub-contractor workers on selected sites.', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              )
+            : Column(
+                children: subRows.map((r) {
+                  final earned = _toInt(r['earned']);
+                  final p = _toInt(r['present']);
+                  final h = _toInt(r['half']);
+                  final a = _toInt(r['absent']);
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(r['name'].toString(), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      '${(r['contractor'] ?? '').toString().isNotEmpty ? r['contractor'] : 'Contractor'} · ${r['role']} · ${r['siteName']} · P:$p H:$h A:$a',
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                    trailing: Text(AppFormatters.inr(earned), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                  );
+                }).toList(),
+              ),
       ),
     ];
   }
@@ -973,11 +1132,11 @@ class AccountsView extends StatelessWidget {
     final paidBills = received.where((r) => r.$2['billPaid'] == true).toList();
     final pendingTotal = pendingBills.fold<int>(
       0,
-      (s, r) => s + AppFormatters.calcBillTotal(amount: (r.$2['amount'] as num?) ?? 0, gstRate: (r.$2['gstRate'] as num?) ?? 0, transport: (r.$2['transport'] as num?) ?? 0),
+      (s, r) => s + AppFormatters.calcBillTotal(amount: _toInt(r.$2['amount']), gstRate: _toInt(r.$2['gstRate']), transport: _toInt(r.$2['transport'])),
     );
     final paidTotal = paidBills.fold<int>(
       0,
-      (s, r) => s + AppFormatters.calcBillTotal(amount: (r.$2['amount'] as num?) ?? 0, gstRate: (r.$2['gstRate'] as num?) ?? 0, transport: (r.$2['transport'] as num?) ?? 0),
+      (s, r) => s + AppFormatters.calcBillTotal(amount: _toInt(r.$2['amount']), gstRate: _toInt(r.$2['gstRate']), transport: _toInt(r.$2['transport'])),
     );
 
     final billFilter = ctrl.billFilter.value;
@@ -996,11 +1155,34 @@ class AccountsView extends StatelessWidget {
     return [
       SectionCard(
         title: 'Inventory cost & bills',
-        child: Row(
+        child: Column(
           children: [
-            _miniBox('Pending bill', AppFormatters.compactInr(pendingTotal), AppColors.warning),
-            const SizedBox(width: 8),
-            _miniBox('Paid bill', AppFormatters.compactInr(paidTotal), AppColors.success),
+            Row(
+              children: [
+                Expanded(child: _miniBox('Pending bill', AppFormatters.compactInr(pendingTotal), AppColors.warning)),
+                const SizedBox(width: 8),
+                Expanded(child: _miniBox('Paid bill', AppFormatters.compactInr(paidTotal), AppColors.success)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _exportShareBar(
+              onDownloadCsv: () => CsvExportHelper.downloadCsv(
+                fileName: 'inventory_bills_${ctrl.selectedSiteId.value}.csv',
+                csvContent: ctrl.buildInventoryBillsCsv(filteredBills),
+              ),
+              onShareSummary: () => CsvExportHelper.shareSummary(
+                title: 'Inventory Bills Summary',
+                summaryText:
+                    'INVENTORY BILLS SUMMARY\nPending: ${AppFormatters.inr(pendingTotal)} (${pendingBills.length} bills)\nPaid: ${AppFormatters.inr(paidTotal)} (${paidBills.length} bills)',
+              ),
+              onShareCsv: () => CsvExportHelper.shareCsvWithDetails(
+                title: 'Inventory Bills CSV & Details',
+                summaryText:
+                    'INVENTORY BILLS SUMMARY\nPending: ${AppFormatters.inr(pendingTotal)} (${pendingBills.length} bills)\nPaid: ${AppFormatters.inr(paidTotal)} (${paidBills.length} bills)',
+                fileName: 'inventory_bills_${ctrl.selectedSiteId.value}.csv',
+                csvContent: ctrl.buildInventoryBillsCsv(filteredBills),
+              ),
+            ),
           ],
         ),
       ),
@@ -1040,9 +1222,9 @@ class AccountsView extends StatelessWidget {
               final eid = e['id'].toString();
               final isPaid = e['billPaid'] == true;
               final total = AppFormatters.calcBillTotal(
-                amount: (e['amount'] as num?) ?? 0,
-                gstRate: (e['gstRate'] as num?) ?? 0,
-                transport: (e['transport'] as num?) ?? 0,
+                amount: _toInt(e['amount']),
+                gstRate: _toInt(e['gstRate']),
+                transport: _toInt(e['transport']),
               );
               final selected = ctrl.selectedBillIds.contains(eid);
 
@@ -1126,9 +1308,9 @@ class AccountsView extends StatelessWidget {
               final sid = m['siteId'].toString();
               final mid = m['id'].toString();
               final logs = (ctrl.projCtrl.fleetLogsBySite[sid] ?? []).where((l) => l['machineId'] == mid).toList();
-              final diesel = logs.where((l) => l['kind'] == 'fuel').fold<int>(0, (s, l) => s + ((l['amount'] as num?)?.toInt() ?? 0));
-              final repair = logs.where((l) => l['kind'] == 'repair' || l['kind'] == 'issue' || l['kind'] == 'parts').fold<int>(0, (s, l) => s + ((l['amount'] as num?)?.toInt() ?? 0));
-              final service = logs.where((l) => l['kind'] == 'service').fold<int>(0, (s, l) => s + ((l['amount'] as num?)?.toInt() ?? 0));
+              final diesel = logs.where((l) => l['kind'] == 'fuel').fold<int>(0, (s, l) => s + _toInt(l['amount']));
+              final repair = logs.where((l) => l['kind'] == 'repair' || l['kind'] == 'issue' || l['kind'] == 'parts').fold<int>(0, (s, l) => s + _toInt(l['amount']));
+              final service = logs.where((l) => l['kind'] == 'service').fold<int>(0, (s, l) => s + _toInt(l['amount']));
               return ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(m['name'].toString(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),

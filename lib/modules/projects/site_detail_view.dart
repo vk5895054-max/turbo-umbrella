@@ -28,6 +28,7 @@ class _SiteDetailViewState extends State<SiteDetailView>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   final _ctrl = Get.find<ProjectsController>();
+  bool _dataLoaded = false;
 
   @override
   void initState() {
@@ -37,6 +38,13 @@ class _SiteDetailViewState extends State<SiteDetailView>
       vsync: this,
       initialIndex: widget.initialTab,
     );
+    _loadSiteData();
+  }
+
+  Future<void> _loadSiteData() async {
+    if (_dataLoaded) return;
+    _dataLoaded = true;
+    await _ctrl.loadSiteData(widget.siteId);
   }
 
   @override

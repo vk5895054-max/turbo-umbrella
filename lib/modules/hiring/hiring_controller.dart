@@ -25,8 +25,8 @@ class HiringController extends GetxController {
     loadAll();
   }
 
-  Future<void> loadAll() async {
-    loading.value = true;
+  Future<void> loadAll({bool silent = false}) async {
+    if (!silent) loading.value = true;
     try {
       final results = await Future.wait([
         _repo.getJobs(),
@@ -46,8 +46,25 @@ class HiringController extends GetxController {
       applicantsByJob.assignAll(appMap);
     } catch (_) {
     } finally {
-      loading.value = false;
+      if (!silent) loading.value = false;
     }
+  }
+
+  /// Refresh in the background without showing the full-screen loader.
+  Future<void> refreshApplications() => loadAll(silent: true);
+
+  /// Applications waiting for a company decision (jobs + subcontract work).
+  int get pendingApplicationsCount {
+    var count = 0;
+    for (final apps in applicantsByJob.values) {
+      count += apps
+          .where((a) => (a['status'] ?? '').toString() == 'pending')
+          .length;
+    }
+    count += workApplications
+        .where((a) => (a['status'] ?? '').toString() == 'pending')
+        .length;
+    return count;
   }
 
   int get activeJobsCount =>

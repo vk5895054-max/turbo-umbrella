@@ -16,15 +16,22 @@ class CompanyRepository {
   }
 
   List<Map<String, dynamic>> _unwrapList(dynamic data) {
-    dynamic list = data;
-    if (data is Map) {
-      list = data['data'] ?? data['items'] ?? data['results'] ?? [];
-      if (list is Map && list['data'] is List) {
-        list = list['data'];
+    dynamic current = data;
+    // The API wraps every response as { success, message, data: ... } and
+    // list endpoints additionally return { items, total, page, ... }.
+    // Peel those envelopes until the actual list is found.
+    for (var depth = 0; depth < 3; depth++) {
+      if (current is List) {
+        return current
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
       }
-    }
-    if (list is List) {
-      return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      if (current is Map) {
+        current = current['data'] ?? current['items'] ?? current['results'];
+        continue;
+      }
+      return [];
     }
     return [];
   }
@@ -32,14 +39,13 @@ class CompanyRepository {
   // ===================== AUTH: SIGNUP (PHONE + OTP -> PASSWORD -> DETAILS) =====================
 
   Future<Map<String, dynamic>> sendCompanySignupOtp({
-    required String name,
     required String phone,
+    String? name,
   }) async {
     final r = await _client.dio.post('/auth/signup/company/send-otp', data: {
-      'name': name,
       'phone': phone,
-      'requirePassword': true,
       'role': 'company',
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
     });
     return _unwrapMap(r.data);
   }
@@ -51,19 +57,6 @@ class CompanyRepository {
     final r = await _client.dio.post('/auth/signup/company/verify-otp', data: {
       'phone': phone,
       'otp': otp,
-    });
-    return _unwrapMap(r.data);
-  }
-
-  Future<Map<String, dynamic>> setCompanySignupPassword({
-    required String signupToken,
-    required String password,
-    required String confirmPassword,
-  }) async {
-    final r = await _client.dio.post('/auth/signup/company/set-password', data: {
-      'signupToken': signupToken,
-      'password': password,
-      'confirmPassword': confirmPassword,
     });
     return _unwrapMap(r.data);
   }

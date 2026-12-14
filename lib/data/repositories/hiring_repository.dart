@@ -15,15 +15,22 @@ class HiringRepository {
   }
 
   List<Map<String, dynamic>> _unwrapList(dynamic data) {
-    dynamic list = data;
-    if (data is Map) {
-      list = data['items'] ?? data['data'] ?? data['results'] ?? [];
-      if (list is Map) {
-        list = list['items'] ?? list['data'] ?? list['results'] ?? [];
+    // The API wraps responses as { success, message, data: ... } and list
+    // endpoints can nest another envelope, e.g. { data: { data: { items } } }.
+    // Peel envelopes until the actual list is found.
+    dynamic current = data;
+    for (var depth = 0; depth < 4; depth++) {
+      if (current is List) {
+        return current
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
       }
-    }
-    if (list is List) {
-      return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      if (current is Map) {
+        current = current['data'] ?? current['items'] ?? current['results'];
+        continue;
+      }
+      return [];
     }
     return [];
   }
@@ -219,5 +226,15 @@ class HiringRepository {
       'token': token,
       'platform': platform,
     });
+  }
+
+  /// Fetch candidate documents/resume for review sheet
+  Future<List<Map<String, dynamic>>> fetchDocumentsForUser(String userId) async {
+    try {
+      final r = await _client.dio.get('/users/$userId/documents');
+      return _unwrapList(r.data);
+    } catch (_) {
+      return [];
+    }
   }
 }

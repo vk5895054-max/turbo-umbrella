@@ -65,7 +65,7 @@ class FcmService {
   /// Handle token refresh
   void _onTokenRefresh(String token) {
     _saveToken(token);
-    print('FCM Token refreshed: $token');
+    debugPrint('FCM Token refreshed: $token');
   }
 
   /// Handle foreground message
@@ -83,7 +83,7 @@ class FcmService {
     // Note: For full local notification customization,
     // the flutter_local_notifications package would be needed.
     // For now, this uses Firebase messaging's built-in notification display.
-    print('Showing notification: $title - $body');
+    debugPrint('Showing notification: $title - $body');
   }
 
   /// Handle message when app is opened from terminated/background state
@@ -120,4 +120,5 @@ class FcmService {
   /// Unsubscribe from a topic
   Future<void> unsubscribeFromTopic(String topic) async {
     await _messaging?.unsubscribeFromTopic(topic);
-  }}
+  }
+}

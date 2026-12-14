@@ -5,9 +5,7 @@ import 'package:hugeicons/hugeicons.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../projects/projects_controller.dart';
-import '../tenders/company_work_card.dart';
 import '../tenders/create_edit_tender_sheet.dart';
-import '../tenders/tender_applications_view.dart';
 import '../tenders/tender_controller.dart';
 import 'create_feed_post_sheet.dart';
 import 'feed_controller.dart';
@@ -70,39 +68,39 @@ class CompanyHomeFeedView extends StatelessWidget {
                     color: AppColors.dark,
                   ),
                 ),
-                const SizedBox(height: 14),
-                ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: AppColors.primaryBorder),
-                  ),
-                  tileColor: AppColors.primarySoft,
-                  leading: const CircleAvatar(
-                    backgroundColor: AppColors.primary,
-                    child: Icon(
-                      Icons.work_outline_rounded,
-                      color: Colors.white,
-                    ),
-                  ),
-                  title: const Text(
-                    'Post Work Package / Tender',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.dark,
-                    ),
-                  ),
-                  subtitle: const Text(
-                    'Publish site work for verified subcontractors to bid',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  onTap: () {
-                    Get.back();
-                    CreateEditTenderSheet.show();
-                  },
-                ),
+                // const SizedBox(height: 14),
+                // ListTile(
+                //   shape: RoundedRectangleBorder(
+                //     borderRadius: BorderRadius.circular(14),
+                //     side: const BorderSide(color: AppColors.primaryBorder),
+                //   ),
+                //   tileColor: AppColors.primarySoft,
+                //   leading: const CircleAvatar(
+                //     backgroundColor: AppColors.primary,
+                //     child: Icon(
+                //       Icons.work_outline_rounded,
+                //       color: Colors.white,
+                //     ),
+                //   ),
+                //   title: const Text(
+                //     'Post Work Package / Tender',
+                //     style: TextStyle(
+                //       fontWeight: FontWeight.w700,
+                //       color: AppColors.dark,
+                //     ),
+                //   ),
+                //   subtitle: const Text(
+                //     'Publish site work for verified subcontractors to bid',
+                //     style: TextStyle(
+                //       fontSize: 12.5,
+                //       color: AppColors.textSecondary,
+                //     ),
+                //   ),
+                //   onTap: () {
+                //     Get.back();
+                //     CreateEditTenderSheet.show();
+                //   },
+                // ),
                 const SizedBox(height: 10),
                 ListTile(
                   shape: RoundedRectangleBorder(
@@ -375,12 +373,13 @@ class CompanyHomeFeedView extends StatelessWidget {
         final filter = feedCtrl.selectedFilter.value;
         final allTenders = tenderCtrl.tenders;
         final allFeedPosts = feedCtrl.posts;
-        final isLoading = feedCtrl.loading.value && tenderCtrl.loading.value;
+        final myPosts = allFeedPosts.where(feedCtrl.isMyPost).toList();
+        final isLoading = feedCtrl.loading.value && allFeedPosts.isEmpty;
 
         return RefreshIndicator(
           color: AppColors.primary,
           onRefresh: () =>
-              Future.wait([tenderCtrl.loadAll(), feedCtrl.loadPosts()]),
+              Future.wait([feedCtrl.loadPosts(), tenderCtrl.loadAll()]),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
@@ -449,7 +448,7 @@ class CompanyHomeFeedView extends StatelessWidget {
                                       ),
                                       SizedBox(width: 4),
                                       Text(
-                                        'Approved Company Account',
+                                        'Community Feed & Updates',
                                         style: TextStyle(
                                           color: Colors.white70,
                                           fontSize: 12,
@@ -473,7 +472,7 @@ class CompanyHomeFeedView extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      // Quick Stats strip (mirrors FeedStatsBar)
+                      // Quick Stats strip (mirrors subcontractor FeedStatsBar)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -488,16 +487,13 @@ class CompanyHomeFeedView extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            _headerStat('${allTenders.length}', 'Posted Works'),
+                            _headerStat('${allFeedPosts.length}', 'All Posts'),
+                            _headerDivider(),
+                            _headerStat('${myPosts.length}', 'My Posts'),
                             _headerDivider(),
                             _headerStat(
-                              '${tenderCtrl.countByFilter('open')}',
-                              'Open Packages',
-                            ),
-                            _headerDivider(),
-                            _headerStat(
-                              '${tenderCtrl.totalBidsCount}',
-                              'Total Bids',
+                              '${allTenders.length}',
+                              'Work Packages',
                             ),
                           ],
                         ),
@@ -507,37 +503,30 @@ class CompanyHomeFeedView extends StatelessWidget {
                 ),
               ),
 
-              // Live Site Operations KPI Strip (matches HTML HomeScreen)
+              // Live Site Operations KPI Strip
               if (Get.isRegistered<ProjectsController>())
                 SliverToBoxAdapter(
                   child: _buildSiteKpiStrip(Get.find<ProjectsController>()),
                 ),
 
-              // Filter Chips Row (All Updates, Work Packages, Community, My Posts)
+              // Subcontractor-style 2-Tab Filter Row (All Posts | My Posts)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _filterChip(feedCtrl, 'All Updates', 0),
-                        const SizedBox(width: 8),
-                        _filterChip(
-                          feedCtrl,
-                          'Work Packages (${allTenders.length})',
-                          1,
-                        ),
-                        const SizedBox(width: 8),
-                        _filterChip(
-                          feedCtrl,
-                          'Community (${allFeedPosts.length})',
-                          2,
-                        ),
-                        const SizedBox(width: 8),
-                        _filterChip(feedCtrl, 'My Posts', 3),
-                      ],
-                    ),
+                  child: Row(
+                    children: [
+                      _filterChip(
+                        feedCtrl,
+                        'All Posts (${allFeedPosts.length})',
+                        0,
+                      ),
+                      const SizedBox(width: 8),
+                      _filterChip(
+                        feedCtrl,
+                        'My Posts (${myPosts.length})',
+                        1,
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -556,10 +545,9 @@ class CompanyHomeFeedView extends StatelessWidget {
                       _buildFeedBody(
                         context,
                         feedCtrl,
-                        tenderCtrl,
                         filter,
-                        allTenders,
                         allFeedPosts,
+                        myPosts,
                       ),
                     ),
                   ),
@@ -574,160 +562,25 @@ class CompanyHomeFeedView extends StatelessWidget {
   List<Widget> _buildFeedBody(
     BuildContext context,
     FeedController feedCtrl,
-    TenderController tenderCtrl,
     int filter,
-    List<Map<String, dynamic>> allTenders,
     List<Map<String, dynamic>> allFeedPosts,
+    List<Map<String, dynamic>> myPosts,
   ) {
-    final List<Widget> children = [];
-
-    if (filter == 1) {
-      if (allTenders.isEmpty) {
-        children.add(
-          _emptyCard(
-            'No Work Packages Yet',
-            'Tap + Post to publish a work package for subcontractors.',
-          ),
-        );
-      } else {
-        for (final t in allTenders) {
-          children.add(_buildTenderItem(tenderCtrl, t));
-        }
-      }
-      return children;
-    }
-
-    if (filter == 2) {
-      if (allFeedPosts.isEmpty) {
-        children.add(
-          _emptyCard(
-            'No Community Posts',
-            'Tap + Post to share an industry update.',
-          ),
-        );
-      } else {
-        for (final p in allFeedPosts) {
-          children.add(_buildCommunityPostCard(context, feedCtrl, p));
-        }
-      }
-      return children;
-    }
-
-    if (filter == 3) {
-      final mine = allFeedPosts.where(feedCtrl.isMyPost).toList();
-      if (mine.isEmpty) {
-        children.add(
-          _emptyCard('No Posts Yet', 'Updates you publish will appear here.'),
-        );
-      } else {
-        for (final p in mine) {
-          children.add(_buildCommunityPostCard(context, feedCtrl, p));
-        }
-      }
-      return children;
-    }
-
-    // Filter 0: All Updates
-    if (allTenders.isEmpty && allFeedPosts.isEmpty) {
-      children.add(
+    final visible = filter == 1 ? myPosts : allFeedPosts;
+    if (visible.isEmpty) {
+      return [
         _emptyCard(
-          'Feed is Empty',
-          'Tap + Post below to publish a work package or feed update.',
+          filter == 1 ? 'No Posts Yet' : 'Feed is Empty',
+          filter == 1
+              ? 'Posts you publish will appear here with edit & delete options.'
+              : 'Tap + Post below to share a company update or post a work package.',
         ),
-      );
-      return children;
+      ];
     }
 
-    if (allTenders.isNotEmpty) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.engineering_rounded,
-                size: 18,
-                color: AppColors.primary,
-              ),
-              const SizedBox(width: 6),
-              const Text(
-                'Your Posted Work Packages',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: AppColors.dark,
-                ),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: onSwitchToWork,
-                child: const Text(
-                  'Manage All',
-                  style: TextStyle(
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      for (final t in allTenders) {
-        children.add(_buildTenderItem(tenderCtrl, t));
-      }
-    }
-
-    if (allFeedPosts.isNotEmpty) {
-      children.add(
-        const Padding(
-          padding: EdgeInsets.only(top: 6, bottom: 10),
-          child: Row(
-            children: [
-              Icon(
-                Icons.dynamic_feed_rounded,
-                size: 18,
-                color: AppColors.primary,
-              ),
-              SizedBox(width: 6),
-              Text(
-                'Community Updates',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: AppColors.dark,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      for (final p in allFeedPosts) {
-        children.add(_buildCommunityPostCard(context, feedCtrl, p));
-      }
-    }
-
-    return children;
-  }
-
-  Widget _buildTenderItem(TenderController tenderCtrl, Map<String, dynamic> t) {
-    final id = (t['id'] ?? '').toString();
-    final title = (t['title'] ?? 'Tender').toString();
-    final status = (t['status'] ?? 'open').toString();
-
-    return CompanyWorkCard(
-      tender: t,
-      onEdit: () => CreateEditTenderSheet.show(initialTender: t),
-      onViewBids: () => Get.to(
-        () => TenderApplicationsView(
-          tenderId: id,
-          tenderTitle: title,
-          tenderStatus: status,
-        ),
-      ),
-      onCloseTender: () => tenderCtrl.closeTender(id),
-      onCancelTender: () => tenderCtrl.cancelTender(id),
-    );
+    return [
+      for (final p in visible) _buildCommunityPostCard(context, feedCtrl, p),
+    ];
   }
 
   Widget _buildCommunityPostCard(
@@ -797,18 +650,48 @@ class CompanyHomeFeedView extends StatelessWidget {
                   ],
                 ),
               ),
-              if (mine)
+              if (mine) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: const Text(
+                    'Your Post',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
                 PopupMenuButton<String>(
                   onSelected: (v) {
-                    if (v == 'edit')
+                    if (v == 'edit') {
                       CreateFeedPostSheet.show(initialPost: post);
-                    if (v == 'delete') feedCtrl.deletePost(postId);
+                    }
+                    if (v == 'delete') {
+                      Get.defaultDialog(
+                        title: 'Delete Post?',
+                        middleText: 'This will permanently remove your feed post.',
+                        textConfirm: 'Delete',
+                        textCancel: 'Cancel',
+                        confirmTextColor: Colors.white,
+                        buttonColor: AppColors.error,
+                        onConfirm: () {
+                          Get.back();
+                          feedCtrl.deletePost(postId);
+                        },
+                      );
+                    }
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'edit', child: Text('Edit Post')),
                     PopupMenuItem(value: 'delete', child: Text('Delete Post')),
                   ],
                 ),
+              ],
             ],
           ),
           if (title.isNotEmpty) ...[

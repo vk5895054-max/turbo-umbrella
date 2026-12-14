@@ -27,7 +27,13 @@ class NotificationsController extends GetxController {
     loading.value = true;
     try {
       final list = await _repo.getNotifications();
-      notifications.assignAll(list);
+      // The API uses `isRead`; normalise to `read` for the badge and list UI.
+      notifications.assignAll(list
+          .map((n) => {
+                ...n,
+                'read': n['isRead'] == true || n['read'] == true,
+              })
+          .toList());
     } catch (e) {
       debugPrint('Error loading notifications: $e');
     } finally {

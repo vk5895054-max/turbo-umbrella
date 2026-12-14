@@ -26,7 +26,8 @@ class CompanyHomeView extends StatefulWidget {
   State<CompanyHomeView> createState() => _CompanyHomeViewState();
 }
 
-class _CompanyHomeViewState extends State<CompanyHomeView> {
+class _CompanyHomeViewState extends State<CompanyHomeView>
+    with WidgetsBindingObserver {
   final _tabIndex = 0.obs;
 
   late final TenderController tenderCtrl;
@@ -45,6 +46,7 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     tenderCtrl = _ensureController(TenderController.new);
     feedCtrl = _ensureController(FeedController.new);
     chatCtrl = _ensureController(ChatController.new);
@@ -53,6 +55,30 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
     accountsCtrl = _ensureController(AccountsController.new);
     settingsCtrl = _ensureController(SettingsController.new);
     notificationsCtrl = _ensureController(NotificationsController.new);
+
+    // Keep applications / notifications fresh every time the company opens
+    // the Hiring tab (a seeker may have applied from another device).
+    ever(_tabIndex, (index) {
+      if (index == 1) {
+        hiringCtrl.refreshApplications();
+        notificationsCtrl.loadNotifications();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      hiringCtrl.refreshApplications();
+      notificationsCtrl.loadNotifications();
+      tenderCtrl.loadAll();
+    }
   }
 
   void _openProfile() {
@@ -77,6 +103,7 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
         0,
         (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0),
       );
+      final hiringBadgeCount = unreadChats + hiringCtrl.pendingApplicationsCount;
       final unreadNotifications = notificationsCtrl.unreadCount;
 
       return Scaffold(
@@ -147,7 +174,10 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
                     color: AppColors.textPrimary,
                     size: 23,
                   ),
-                  onPressed: () => Get.to(() => const NotificationsView()),
+                  onPressed: () {
+                    notificationsCtrl.loadNotifications();
+                    Get.to(() => const NotificationsView());
+                  },
                 ),
                 if (unreadNotifications > 0)
                   Positioned(
@@ -246,7 +276,7 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
                       size: 21,
                       strokeWidth: 1.8,
                     ),
-                    unreadChats,
+                    hiringBadgeCount,
                   ),
                 ),
                 activeIcon: Padding(
@@ -258,7 +288,7 @@ class _CompanyHomeViewState extends State<CompanyHomeView> {
                       size: 21,
                       strokeWidth: 2.3,
                     ),
-                    unreadChats,
+                    hiringBadgeCount,
                   ),
                 ),
                 label: 'Hiring',

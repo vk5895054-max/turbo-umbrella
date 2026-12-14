@@ -16,6 +16,113 @@ class SiteOverviewTab extends StatelessWidget {
     required this.onSwitchTab,
   });
 
+  void _openEditSiteDetailsSheet(BuildContext context, ProjectsController ctrl) {
+    final siteId = site['id'].toString();
+    final locCtrl = TextEditingController(text: (site['location'] ?? '').toString());
+    final mgrCtrl = TextEditingController(
+      text: (site['manager'] ?? site['supervisorName'] ?? '').toString(),
+    );
+    final areaCtrl = TextEditingController(text: (site['area'] ?? '').toString());
+    final floorsCtrl = TextEditingController(
+      text: ((site['floors'] as num?)?.toInt() ?? 0) > 0 ? '${site['floors']}' : '',
+    );
+    final progCtrl = TextEditingController(text: '${site['progress'] ?? 0}');
+    const typeOpts = ['Residential', 'Commercial', 'Infrastructure', 'Industrial'];
+    final curType = (site['type'] ?? '').toString().trim();
+    var siteType = typeOpts.contains(curType) ? curType : 'Residential';
+
+    showPortalSheet(
+      context,
+      title: 'Site details',
+      subtitle: (site['name'] ?? 'Site').toString(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setS) => Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: siteType,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Type', isDense: true),
+                    items: typeOpts
+                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .toList(),
+                    onChanged: (v) => setS(() => siteType = v ?? siteType),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: floorsCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Floors',
+                      hintText: 'e.g. 12',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: areaCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Area',
+                hintText: 'e.g. 25,000 sq.ft',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: mgrCtrl,
+                    decoration: const InputDecoration(labelText: 'Supervisor / Manager', isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: progCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Progress %', isDense: true),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: locCtrl,
+              decoration: const InputDecoration(labelText: 'Location', isDense: true),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppColors.dark),
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await ctrl.updateSite(siteId, {
+                    'type': siteType,
+                    'area': areaCtrl.text.trim(),
+                    'floors': int.tryParse(floorsCtrl.text.trim()) ?? 0,
+                    'supervisorName': mgrCtrl.text.trim(),
+                    'location': locCtrl.text.trim(),
+                    'progress': (int.tryParse(progCtrl.text.trim()) ?? 0).clamp(0, 100),
+                  });
+                },
+                child: const Text('Save details'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = Get.find<ProjectsController>();
@@ -23,30 +130,21 @@ class SiteOverviewTab extends StatelessWidget {
 
     return Obx(() {
       final today = AppFormatters.todayIso();
-      final workers = ctrl.workersBySite[siteId] ?? [];
-      final dayAtt = ctrl.attendanceBySite[siteId]?[today] ?? {};
+      final dayStats = ctrl.siteDayAttendanceStats(siteId, today);
+      final totalCount = dayStats['total'] as int;
+      final presentCount = dayStats['present'] as int;
+      final absentCount = dayStats['absent'] as int;
+      final unmarkedCount = dayStats['unmarked'] as int;
+      final payToday = dayStats['pay'] as int;
+      final otHoursToday = dayStats['otHours'] as double;
+      final otLabel = otHoursToday == otHoursToday.roundToDouble()
+          ? '${otHoursToday.toInt()}h'
+          : '${otHoursToday.toStringAsFixed(1)}h';
+
       final stock = ctrl.stockBySite[siteId] ?? [];
       final requests = ctrl.requestsBySite[siteId] ?? [];
       final machines = ctrl.fleetMachines.where((m) => m['siteId'] == siteId).toList();
       final docs = ctrl.siteDocumentsBySite[siteId] ?? [];
-
-      var presentCount = 0;
-      var payToday = 0;
-      var otHoursToday = 0;
-      for (final w in workers) {
-        final rec = dayAtt[w['id'].toString()] ?? {'status': 'full', 'otHours': 0};
-        final st = (rec['status'] ?? 'full').toString();
-        final ot = (rec['otHours'] as num?)?.toInt() ?? 0;
-        if (st != 'absent') {
-          presentCount++;
-          otHoursToday += ot;
-        }
-        payToday += AppFormatters.calcDayWage(
-          dailyRate: (w['dailyRate'] as num?) ?? 500,
-          status: st,
-          otHours: ot,
-        );
-      }
 
       final stockValue = stock.fold<double>(
         0,
@@ -87,9 +185,10 @@ class SiteOverviewTab extends StatelessWidget {
                       icon: Icons.people_outline_rounded,
                       iconColor: AppColors.success,
                       label: 'Attendance',
-                      value: '$presentCount/${workers.length}',
-                      note:
-                          '${workers.length - presentCount} absent · ${workers.isEmpty ? 0 : ((presentCount / workers.length) * 100).round()}% present',
+                      value: '$presentCount/$totalCount',
+                      note: unmarkedCount > 0
+                          ? '$presentCount present · $unmarkedCount unmarked${absentCount > 0 ? ' · $absentCount absent' : ''}'
+                          : '$absentCount absent · ${totalCount == 0 ? 0 : ((presentCount / totalCount) * 100).round()}% present',
                       onTap: () => onSwitchTab(1),
                     ),
                     _kpiTile(
@@ -97,7 +196,7 @@ class SiteOverviewTab extends StatelessWidget {
                       iconColor: AppColors.info,
                       label: 'Pay today',
                       value: AppFormatters.compactInr(payToday),
-                      note: '${otHoursToday}h overtime',
+                      note: '$otLabel overtime',
                       onTap: () => onSwitchTab(4),
                     ),
                     _kpiTile(
@@ -174,16 +273,70 @@ class SiteOverviewTab extends StatelessWidget {
           ),
           SectionCard(
             title: 'Site details',
-            child: Row(
-              children: [
-                _detailCell('Type', (site['type'] ?? '—').toString()),
-                _detailCell('Area', (site['area'] ?? '—').toString()),
-                _detailCell(
-                  'Floors',
-                  ((site['floors'] as num?)?.toInt() ?? 0) > 0
-                      ? '${site['floors']}'
-                      : '—',
+            trailing: GestureDetector(
+              onTap: () => _openEditSiteDetailsSheet(context, ctrl),
+              child: const Text(
+                'Edit',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
                 ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _detailCell(
+                      'Type',
+                      (site['type'] ?? '').toString().trim().isNotEmpty
+                          ? site['type'].toString()
+                          : '—',
+                    ),
+                    _detailCell(
+                      'Area',
+                      (site['area'] ?? '').toString().trim().isNotEmpty
+                          ? site['area'].toString()
+                          : '—',
+                    ),
+                    _detailCell(
+                      'Floors',
+                      ((site['floors'] as num?)?.toInt() ?? 0) > 0
+                          ? '${site['floors']}'
+                          : '—',
+                    ),
+                  ],
+                ),
+                const Divider(height: 18),
+                Row(
+                  children: [
+                    _detailCell(
+                      'Supervisor',
+                      (site['manager'] ?? site['supervisorName'] ?? '').toString().trim().isNotEmpty
+                          ? (site['manager'] ?? site['supervisorName']).toString()
+                          : '—',
+                    ),
+                    _detailCell(
+                      'Status',
+                      (site['status'] ?? 'active').toString().replaceAll('_', ' ').toUpperCase(),
+                    ),
+                    _detailCell(
+                      'Location',
+                      (site['location'] ?? '').toString().trim().isNotEmpty
+                          ? site['location'].toString()
+                          : '—',
+                    ),
+                  ],
+                ),
+                if ((site['description'] ?? '').toString().trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    site['description'].toString().trim(),
+                    style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                  ),
+                ],
               ],
             ),
           ),

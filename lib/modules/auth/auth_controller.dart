@@ -15,6 +15,8 @@ class AuthController extends GetxController {
   final CompanyRepository _repo = CompanyRepository();
   static const _storage = FlutterSecureStorage();
 
+  static const String demoAutoLoginPhone = '9988001122';
+
   // ---- Login state ----
   final loginPhoneCtrl = TextEditingController();
   final loginOtpCtrl = TextEditingController();
@@ -23,36 +25,34 @@ class AuthController extends GetxController {
   final loginError = RxnString();
   final loginResendSeconds = 0.obs;
   Timer? _loginTimer;
+  bool _autoLoginTriggered = false;
 
-  // ---- Signup 3-step state (Phone -> OTP -> Password -> Details) ----
-  final signupStep = 0.obs; // 0: Name+Phone, 1: Verify Phone OTP, 2: Set Password
-  final regNameCtrl = TextEditingController();
+  // ---- Signup 2-step state (Phone -> OTP -> account created & logged in) ----
+  final signupStep = 0.obs; // 0: Phone, 1: Verify Phone OTP
   final regPhoneCtrl = TextEditingController();
   final regOtpCtrl = TextEditingController();
-  final regPassCtrl = TextEditingController();
-  final regConfirmPassCtrl = TextEditingController();
 
-  final obscurePass = true.obs;
-  final obscureConfirm = true.obs;
   final regLoading = false.obs;
   final regVerifyingOtp = false.obs;
   final regError = RxnString();
   final isConflictPhone = false.obs;
   final regResendSeconds = 0.obs;
   Timer? _regTimer;
-  String? _signupToken;
-
-  // Password validation flags
-  final hasMinLength = false.obs;
-  final hasUppercase = false.obs;
-  final hasLowercase = false.obs;
-  final hasDigit = false.obs;
-  final hasSpecialChar = false.obs;
 
   @override
   void onInit() {
     super.onInit();
-    regPassCtrl.addListener(_evaluatePassword);
+    loginPhoneCtrl.addListener(() {
+      final normalized = normalizePhone(loginPhoneCtrl.text);
+      if (normalized != demoAutoLoginPhone) {
+        _autoLoginTriggered = false;
+        return;
+      }
+      if (!_autoLoginTriggered && !loginOtpSent.value && !loginLoading.value) {
+        _autoLoginTriggered = true;
+        sendLoginOtp();
+      }
+    });
     regOtpCtrl.addListener(() {
       final otp = regOtpCtrl.text.trim();
       if (otp.length == 6 &&
@@ -70,11 +70,8 @@ class AuthController extends GetxController {
     _regTimer?.cancel();
     loginPhoneCtrl.dispose();
     loginOtpCtrl.dispose();
-    regNameCtrl.dispose();
     regPhoneCtrl.dispose();
     regOtpCtrl.dispose();
-    regPassCtrl.dispose();
-    regConfirmPassCtrl.dispose();
     super.onClose();
   }
 
@@ -96,15 +93,6 @@ class AuthController extends GetxController {
       return 'Mobile number must start with 6, 7, 8, or 9';
     }
     return null;
-  }
-
-  void _evaluatePassword() {
-    final text = regPassCtrl.text;
-    hasMinLength.value = text.length >= 8;
-    hasUppercase.value = RegExp(r'[A-Z]').hasMatch(text);
-    hasLowercase.value = RegExp(r'[a-z]').hasMatch(text);
-    hasDigit.value = RegExp(r'\d').hasMatch(text);
-    hasSpecialChar.value = RegExp(r'[^\da-zA-Z]').hasMatch(text);
   }
 
   void _startLoginTimer([int sec = 60]) {
@@ -149,6 +137,13 @@ class AuthController extends GetxController {
       if (profiles.isNotEmpty) {
         Get.offAll(() => const CompanyHomeView());
       } else {
+        // Invited teammates (company role or subcontractor) don't own a
+        // profile even though their onboarding is already complete.
+        final completed = await _storage.read(key: 'profileCompleted');
+        if (completed == 'true') {
+          Get.offAll(() => const CompanyHomeView());
+          return;
+        }
         final savedPhone = await _storage.read(key: 'phone');
         final savedName = await _storage.read(key: 'companyName');
         Get.offAll(
@@ -195,9 +190,17 @@ class AuthController extends GetxController {
     try {
       final res = await _repo.sendCompanyLoginOtp(phone: phone);
       final waitSec = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
+      final responseOtp = res['otp']?.toString().trim() ?? '';
       loginOtpSent.value = true;
       loginOtpCtrl.clear();
       _startLoginTimer(waitSec);
+      if (responseOtp.length == 6 &&
+          (phone == demoAutoLoginPhone || res['autoLogin'] == true)) {
+        loginOtpCtrl.text = responseOtp;
+        loginLoading.value = false;
+        await verifyLoginOtp();
+        return;
+      }
       Get.snackbar(
         'OTP Sent',
         res['message']?.toString() ?? 'Verification code sent to +91 $phone',
@@ -223,7 +226,15 @@ class AuthController extends GetxController {
     try {
       final res = await _repo.resendCompanyOtp(phone: phone, purpose: 'login');
       final waitSec = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
+      final responseOtp = res['otp']?.toString().trim() ?? '';
       _startLoginTimer(waitSec);
+      if (responseOtp.length == 6 &&
+          (phone == demoAutoLoginPhone || res['autoLogin'] == true)) {
+        loginOtpCtrl.text = responseOtp;
+        loginLoading.value = false;
+        await verifyLoginOtp();
+        return;
+      }
       Get.snackbar(
         'OTP Resent',
         res['message']?.toString() ?? 'OTP resent to +91 $phone',
@@ -259,7 +270,16 @@ class AuthController extends GetxController {
       final refreshToken = data['refreshToken']?.toString();
       final user = data['user'] is Map ? Map<String, dynamic>.from(data['user']) : null;
       final company = data['company'] is Map ? Map<String, dynamic>.from(data['company']) : null;
-      final isProfileComplete = data['isProfileComplete'] == true || company != null;
+
+      // The backend resolves a company context for owners and invited team
+      // members (including subcontractors). When that context exists there is
+      // nothing left to onboard - go straight to the home screen.
+      final companyId = (company?['id'] ?? user?['companyId'])?.toString();
+      final role = user?['role']?.toString();
+      final hasCompanyContext =
+          (companyId != null && companyId.isNotEmpty) || role == 'subcontractor';
+      final isProfileComplete =
+          data['isProfileComplete'] == true || company != null || hasCompanyContext;
 
       await _repo.persistSession(
         accessToken: token,
@@ -295,6 +315,7 @@ class AuthController extends GetxController {
 
   void editLoginPhone() {
     _loginTimer?.cancel();
+    _autoLoginTriggered = false;
     loginOtpSent.value = false;
     loginOtpCtrl.clear();
     loginError.value = null;
@@ -309,18 +330,10 @@ class AuthController extends GetxController {
     regError.value = null;
     isConflictPhone.value = false;
     regOtpCtrl.clear();
-    regPassCtrl.clear();
-    regConfirmPassCtrl.clear();
-    _signupToken = null;
   }
 
   Future<void> sendSignupOtp({bool isResend = false}) async {
-    final name = regNameCtrl.text.trim();
     if (!isResend) {
-      if (name.length < 2) {
-        regError.value = 'Company / Business name must be at least 2 characters';
-        return;
-      }
       final phoneErr = validateIndianPhone(regPhoneCtrl.text);
       if (phoneErr != null) {
         regError.value = phoneErr;
@@ -336,7 +349,7 @@ class AuthController extends GetxController {
     try {
       final res = isResend
           ? await _repo.resendCompanyOtp(phone: phone, purpose: 'signup')
-          : await _repo.sendCompanySignupOtp(name: name, phone: phone);
+          : await _repo.sendCompanySignupOtp(phone: phone);
 
       final cooldown = (res['resendAvailableInSeconds'] as num?)?.toInt() ?? 60;
       signupStep.value = 1;
@@ -378,21 +391,53 @@ class AuthController extends GetxController {
 
     try {
       final res = await _repo.verifyCompanySignupOtp(phone: phone, otp: otp);
-      final token = res['signupToken']?.toString();
+      final token = res['accessToken']?.toString() ?? '';
       final verified = res['verified'] == true || res['phoneVerified'] == true;
-      if (verified && token != null && token.isNotEmpty) {
-        _signupToken = token;
-        _regTimer?.cancel();
-        signupStep.value = 2;
+      if (!verified) {
+        regError.value = res['message']?.toString() ?? 'Invalid or expired OTP.';
+        return;
+      }
+      if (token.isEmpty) {
+        throw Exception('Account created, but no session token was received.');
+      }
+
+      final refreshToken = res['refreshToken']?.toString();
+      final user = res['user'] is Map ? Map<String, dynamic>.from(res['user']) : null;
+      final company = res['company'] is Map ? Map<String, dynamic>.from(res['company']) : null;
+      final companyId = (company?['id'] ?? user?['companyId'])?.toString();
+      final isProfileComplete =
+          res['isProfileComplete'] == true ||
+          (companyId != null && companyId.isNotEmpty);
+
+      await _repo.persistSession(
+        accessToken: token,
+        refreshToken: refreshToken,
+        user: user,
+        phone: phone,
+        companyName: company?['name']?.toString() ?? user?['fullName']?.toString(),
+        profileComplete: isProfileComplete,
+      );
+
+      _regTimer?.cancel();
+      resetSignupState();
+
+      if (isProfileComplete) {
+        Get.offAll(() => const CompanyHomeView());
+      } else {
         Get.snackbar(
-          'Phone Verified',
-          'Phone number verified! Please set your secure password.',
+          'Account Created',
+          'Complete your company profile details.',
           backgroundColor: AppColors.success,
           colorText: Colors.white,
           snackPosition: SnackPosition.BOTTOM,
         );
-      } else {
-        regError.value = res['message']?.toString() ?? 'Invalid or expired OTP.';
+        Get.offAll(
+          () => CompanyProfileFormView(
+            isInitialSetup: true,
+            initialPhone: phone,
+            initialName: user?['fullName']?.toString(),
+          ),
+        );
       }
     } catch (e) {
       regError.value = ApiErrorParser.extractMessage(
@@ -401,78 +446,6 @@ class AuthController extends GetxController {
       );
     } finally {
       regVerifyingOtp.value = false;
-      regLoading.value = false;
-    }
-  }
-
-  Future<void> completeSignupSetPassword() async {
-    if (!hasMinLength.value ||
-        !hasUppercase.value ||
-        !hasLowercase.value ||
-        !hasDigit.value ||
-        !hasSpecialChar.value) {
-      regError.value = 'Please fulfill all password strength requirements.';
-      return;
-    }
-    if (regPassCtrl.text != regConfirmPassCtrl.text) {
-      regError.value = 'Passwords do not match.';
-      return;
-    }
-    if (_signupToken == null || _signupToken!.isEmpty) {
-      regError.value = 'Verification session expired. Please verify your phone again.';
-      return;
-    }
-
-    regLoading.value = true;
-    regError.value = null;
-    final name = regNameCtrl.text.trim();
-    final phone = normalizePhone(regPhoneCtrl.text);
-
-    try {
-      final data = await _repo.setCompanySignupPassword(
-        signupToken: _signupToken!,
-        password: regPassCtrl.text,
-        confirmPassword: regConfirmPassCtrl.text,
-      );
-
-      final token = data['accessToken']?.toString() ?? '';
-      if (token.isEmpty) {
-        throw Exception('Password set, but no session token was received.');
-      }
-      final refreshToken = data['refreshToken']?.toString();
-      final user = data['user'] is Map ? Map<String, dynamic>.from(data['user']) : null;
-
-      await _repo.persistSession(
-        accessToken: token,
-        refreshToken: refreshToken,
-        user: user,
-        phone: phone,
-        companyName: name,
-        profileComplete: false,
-      );
-
-      resetSignupState();
-      Get.snackbar(
-        'Account Created',
-        'Complete your company profile details.',
-        backgroundColor: AppColors.success,
-        colorText: Colors.white,
-        snackPosition: SnackPosition.BOTTOM,
-      );
-
-      Get.offAll(
-        () => CompanyProfileFormView(
-          isInitialSetup: true,
-          initialPhone: phone,
-          initialName: name,
-        ),
-      );
-    } catch (e) {
-      regError.value = ApiErrorParser.extractMessage(
-        e,
-        fallback: 'Failed to set password. Please try again.',
-      );
-    } finally {
       regLoading.value = false;
     }
   }
