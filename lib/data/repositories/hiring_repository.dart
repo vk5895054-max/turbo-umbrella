@@ -44,6 +44,21 @@ class HiringRepository {
     return _unwrapList(r.data);
   }
 
+  Future<Map<String, int>> getJobStatusCounts() async {
+    try {
+      final r = await _client.dio.get('/jobs/status-counts');
+      final data = _unwrapMap(r.data);
+      return {
+        'active': (data['active'] as num?)?.toInt() ?? 0,
+        'closed': (data['closed'] as num?)?.toInt() ?? 0,
+        'draft': (data['draft'] as num?)?.toInt() ?? 0,
+        'total': (data['total'] as num?)?.toInt() ?? 0,
+      };
+    } catch (_) {
+      return {'active': 0, 'closed': 0, 'draft': 0, 'total': 0};
+    }
+  }
+
   Future<Map<String, dynamic>> createJob(Map<String, dynamic> body) async {
     final r = await _client.dio.post('/jobs', data: body);
     return _unwrapMap(r.data);
@@ -236,5 +251,17 @@ class HiringRepository {
     } catch (_) {
       return [];
     }
+  }
+
+  /// Calls external AI service to generate job description
+  Future<String?> generateJobDescription(Map<String, String> params) async {
+    try {
+      final uri = Uri.parse('http://129.121.134.247:5025/generate-job').replace(queryParameters: params);
+      final r = await _client.dio.getUri(uri);
+      if (r.statusCode == 200 && r.data != null) {
+        return r.data['description']?.toString();
+      }
+    } catch (_) {}
+    return null;
   }
 }

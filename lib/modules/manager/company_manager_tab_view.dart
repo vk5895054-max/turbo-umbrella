@@ -355,7 +355,7 @@ class CompanyManagerTabView extends StatelessWidget {
             const SizedBox(height: 24),
             _buildTenderPerformance(ctrl),
             const SizedBox(height: 16),
-            _buildTeamManagement(ctrl),
+            // _buildTeamManagement(ctrl),
             const SizedBox(height: 16),
             _buildCompanyProfile(ctrl),
           ],
@@ -743,33 +743,7 @@ class CompanyManagerTabView extends StatelessWidget {
   }
 
   /// Team Management Section - Role Assignment
-  Widget _buildTeamManagement(ManagerHubController ctrl) {
-    if (!ctrl.canManage(ManagerModule.settings)) {
-      return _buildTeamViewOnly(ctrl);
-    }
-
-    return SectionCard(
-      title: 'Team & Role Management',
-      hint: '${ctrl.teamMembers.length} members · Assign roles per module',
-      trailing: TextButton.icon(
-        onPressed: () => _showInviteMemberSheet(ctrl),
-        icon: const Icon(Icons.person_add_rounded, size: 16),
-        label: const Text('Invite'),
-        style: TextButton.styleFrom(foregroundColor: AppColors.primary),
-      ),
-      child: Obx(() {
-        if (ctrl.teamMembers.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: Text('No team members yet', style: TextStyle(color: AppColors.textMuted))),
-          );
-        }
-        return Column(
-          children: ctrl.teamMembers.map((member) => _buildTeamMemberTile(ctrl, member)).toList(),
-        );
-      }),
-    );
-  }
+  
 
   Widget _buildTeamViewOnly(ManagerHubController ctrl) {
     return SectionCard(

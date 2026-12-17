@@ -22,6 +22,7 @@ class ApiClient {
   static bool _isPublicAuthPath(String path) {
     return path.startsWith('/auth/login') ||
         path.startsWith('/auth/register') ||
+        path.startsWith('/auth/company/roles') ||
         path.startsWith('/auth/signup') ||
         path.startsWith('/auth/company/resend-otp') ||
         path.startsWith('/auth/verify-otp') ||

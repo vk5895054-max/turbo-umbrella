@@ -4,11 +4,8 @@ import 'package:get/get.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
-import '../manager/company_manager_tab_view.dart';
-import '../manager/supervisor_management_view.dart';
-import '../profile/company_profile_form_view.dart';
 import '../projects/projects_controller.dart';
-import '../tenders/tender_controller.dart';
+import 'company_team_section.dart';
 import 'settings_controller.dart';
 
 class SettingsView extends StatelessWidget {
@@ -159,7 +156,6 @@ class SettingsView extends StatelessWidget {
         ? Get.find<SettingsController>()
         : Get.put(SettingsController());
     final projCtrl = Get.find<ProjectsController>();
-    final tenderCtrl = Get.find<TenderController>();
 
     return Obx(() {
       final p = ctrl.profile;
@@ -262,63 +258,7 @@ class SettingsView extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-
-            // Operations & Manager Hub Shortcut (preserves existing features!)
-            SectionCard(
-              title: 'Company & Manager Operations',
-              child: Column(
-                children: [
-                  Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(backgroundColor: AppColors.successSoft, child: Icon(Icons.engineering_outlined, color: AppColors.success)),
-                      title: const Text('Manager Hub', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                      subtitle: const Text('Tender bids, performance & operations', style: TextStyle(fontSize: 11)),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Get.to(
-                        () => Scaffold(
-                          appBar: AppBar(title: const Text('Manager Hub')),
-                          body: CompanyManagerTabView(onNavigateToWork: onNavigateToHiring),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(backgroundColor: AppColors.successSoft, child: Icon(Icons.engineering_outlined, color: AppColors.success)),
-                      title: const Text('Supervisor Operations Hub', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                      subtitle: const Text('Attendance, salary payouts & EOD DPR reports', style: TextStyle(fontSize: 11)),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Get.to(() => const SupervisorManagementView()),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(backgroundColor: AppColors.infoSoft, child: Icon(Icons.business_outlined, color: AppColors.info)),
-                      title: const Text('Company Business Profile (KYC / GST)', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                      subtitle: const Text('Edit GST, PAN, registration & operational areas', style: TextStyle(fontSize: 11)),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Get.to(
-                        () => CompanyProfileFormView(
-                          profile: tenderCtrl.profile.value,
-                          isInitialSetup: false,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-
+            const SizedBox(height: 4),
 
             // Account Settings
             SectionCard(
@@ -371,19 +311,8 @@ class SettingsView extends StatelessWidget {
               ),
             ),
 
-            // Quick Access Roles (matches HTML SettingsScreen)
-            SectionCard(
-              title: 'Quick access',
-              child: Column(
-                children: [
-                  _roleRow('Viewer', 'gray', 'Can view: Home, Hiring, Projects, Accounts, Settings'),
-                  const Divider(height: 12),
-                  _roleRow('Editor', 'blue', 'Can edit: Home, Hiring, Projects, Accounts, Settings'),
-                  const Divider(height: 12),
-                  _roleRow('Admin', 'primary', 'Full access: Home, Hiring, Projects, Accounts, Settings'),
-                ],
-              ),
-            ),
+            // Roles & Team (backend powered: create teammate logins by role)
+            const CompanyTeamSection(),
 
             // Notifications
             SectionCard(
@@ -523,21 +452,6 @@ class SettingsView extends StatelessWidget {
         ),
       );
     });
-  }
-
-  Widget _roleRow(String role, String tone, String desc) {
-    return Row(
-      children: [
-        StatusPill.tone(role, tone),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            desc,
-            style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
-          ),
-        ),
-      ],
-    );
   }
 
   Widget _legalTile(BuildContext context, String title, String subtitle, String body) {

@@ -19,6 +19,15 @@ class HiringController extends GetxController {
   final activeChatMessages = <Map<String, dynamic>>[].obs;
   final chatLoading = false.obs;
 
+  // Job status counts
+  final jobStatusCounts = <String, int>{
+    'active': 0,
+    'closed': 0,
+    'draft': 0,
+    'total': 0,
+  }.obs;
+  final jobStatusLoading = false.obs;
+
   @override
   void onInit() {
     super.onInit();
@@ -32,11 +41,15 @@ class HiringController extends GetxController {
         _repo.getJobs(),
         _repo.getWorkPosts(),
         _repo.getWorkApplications(),
+        _repo.getJobStatusCounts(),
       ]);
-      final jobList = results[0];
+      final jobList = results[0] as List<Map<String, dynamic>>;
       jobs.assignAll(jobList);
-      workPosts.assignAll(results[1]);
-      workApplications.assignAll(results[2]);
+      workPosts.assignAll(results[1] as List<Map<String, dynamic>>);
+      workApplications.assignAll(results[2] as List<Map<String, dynamic>>);
+      final statusCounts = results[3] as Map<String, int>;
+      jobStatusCounts.assignAll(statusCounts);
+      jobStatusLoading.value = false;
 
       final appMap = <String, List<Map<String, dynamic>>>{};
       await Future.wait(jobList.map((j) async {
@@ -258,5 +271,10 @@ class HiringController extends GetxController {
     if (trimmed.isEmpty) return;
     await _repo.sendApplicantChatMessage(chatKey, trimmed);
     activeChatMessages.assignAll(await _repo.getApplicantChatMessages(chatKey));
+  }
+
+  /// Generates job description using external AI service
+  Future<String?> generateJobDescription(Map<String, String> params) async {
+    return _repo.generateJobDescription(params);
   }
 }

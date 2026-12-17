@@ -94,6 +94,87 @@ class CompanyRepository {
     return _unwrapMap(r.data);
   }
 
+  // ===================== AUTH: LOGIN (PHONE + PASSWORD, ROLE BASED) =====================
+
+  Future<Map<String, dynamic>> companyPasswordLogin({
+    required String phone,
+    required String password,
+    String? role,
+  }) async {
+    final r = await _client.dio.post('/auth/login/company/password', data: {
+      'phone': phone,
+      'password': password,
+      if (role != null && role.isNotEmpty) 'role': role,
+    });
+    return _unwrapMap(r.data);
+  }
+
+  /// Lightweight public role list (role, label, resource names) used by the
+  /// "Login as Role" grid. No token required.
+  Future<Map<String, dynamic>> getCompanyRolesList() async {
+    final r = await _client.dio.get('/auth/company/roles/list');
+    return _unwrapMap(r.data);
+  }
+
+  /// Public catalog of company team roles and the resources each role can
+  /// access (used by the "Login as Role" grid / team role pickers).
+  Future<Map<String, dynamic>> getCompanyRoleCatalog() async {
+    final r = await _client.dio.get('/auth/company/roles');
+    return _unwrapMap(r.data);
+  }
+
+  // ===================== COMPANY TEAM & ROLES =====================
+
+  /// GET /company/team — current member, team members and role catalog.
+  Future<Map<String, dynamic>> getCompanyTeam() async {
+    final r = await _client.dio.get('/company/team');
+    return _unwrapMap(r.data);
+  }
+
+  /// POST /company/team/invite — create a teammate login (phone + password)
+  /// with an assigned role. When [password] is provided the backend creates
+  /// the account and active membership immediately.
+  Future<Map<String, dynamic>> inviteCompanyTeammate({
+    required String fullName,
+    required String phone,
+    required String password,
+    required String memberRole,
+    String? email,
+    List<String>? assignedSiteIds,
+  }) async {
+    final r = await _client.dio.post('/company/team/invite', data: {
+      'fullName': fullName,
+      'phone': phone,
+      'password': password,
+      'memberRole': memberRole,
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+      if (assignedSiteIds != null && assignedSiteIds.isNotEmpty)
+        'assignedSiteIds': assignedSiteIds,
+    });
+    return _unwrapMap(r.data);
+  }
+
+  /// PATCH /company/team/:memberId — update role / status / site assignment.
+  Future<Map<String, dynamic>> updateCompanyTeamMember(
+    String memberId, {
+    String? memberRole,
+    String? status,
+    List<String>? assignedSiteIds,
+  }) async {
+    final r = await _client.dio.patch('/company/team/$memberId', data: {
+      'memberRole': ?memberRole,
+      'status': ?status,
+      'assignedSiteIds': ?assignedSiteIds,
+    });
+    return _unwrapMap(r.data);
+  }
+
+  /// DELETE /company/team/:memberId — remove a teammate from the company.
+  Future<Map<String, dynamic>> removeCompanyTeamMember(String memberId) async {
+    final r = await _client.dio.delete('/company/team/$memberId');
+    return _unwrapMap(r.data);
+  }
+
   Future<void> logout() async {
     try {
       await _client.dio.post('/auth/logout', data: {});

@@ -27,6 +27,15 @@ class AuthController extends GetxController {
   Timer? _loginTimer;
   bool _autoLoginTriggered = false;
 
+  // ---- Password + role login state ----
+  final passwordPhoneCtrl = TextEditingController();
+  final passwordCtrl = TextEditingController();
+  final passwordLoading = false.obs;
+  final passwordError = RxnString();
+  final selectedRole = RxnString();
+  final roleCatalog = <Map<String, dynamic>>[].obs;
+  final rolesLoading = false.obs;
+
   // ---- Signup 2-step state (Phone -> OTP -> account created & logged in) ----
   final signupStep = 0.obs; // 0: Phone, 1: Verify Phone OTP
   final regPhoneCtrl = TextEditingController();
@@ -70,6 +79,8 @@ class AuthController extends GetxController {
     _regTimer?.cancel();
     loginPhoneCtrl.dispose();
     loginOtpCtrl.dispose();
+    passwordPhoneCtrl.dispose();
+    passwordCtrl.dispose();
     regPhoneCtrl.dispose();
     regOtpCtrl.dispose();
     super.onClose();
@@ -320,6 +331,104 @@ class AuthController extends GetxController {
     loginOtpCtrl.clear();
     loginError.value = null;
     loginResendSeconds.value = 0;
+  }
+
+  // ===================== PASSWORD + ROLE LOGIN ACTIONS =====================
+
+  Future<void> loadCompanyRoles() async {
+    if (rolesLoading.value) return;
+    rolesLoading.value = true;
+    try {
+      final res = await _repo.getCompanyRolesList();
+      final rawRoles = res['roles'];
+      final parsed = rawRoles is List
+          ? rawRoles.whereType<Map>().map((e) {
+              final map = Map<String, dynamic>.from(e);
+              final rawResources = map['resources'];
+              map['resources'] = rawResources is List
+                  ? rawResources
+                      .map((r) => r is Map
+                          ? Map<String, dynamic>.from(r)
+                          : <String, dynamic>{'label': r.toString()})
+                      .toList()
+                  : <Map<String, dynamic>>[];
+              return map;
+            }).toList()
+          : <Map<String, dynamic>>[];
+      roleCatalog.assignAll(parsed);
+    } catch (e) {
+      passwordError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Unable to load roles right now.',
+      );
+    } finally {
+      rolesLoading.value = false;
+    }
+  }
+
+  void selectRole(String? role) {
+    selectedRole.value =
+        (role == null || role.trim().isEmpty) ? null : role.trim();
+    passwordError.value = null;
+  }
+
+  Future<void> loginWithPassword() async {
+    final phoneErr = validateIndianPhone(passwordPhoneCtrl.text);
+    if (phoneErr != null) {
+      passwordError.value = phoneErr;
+      return;
+    }
+    if (passwordCtrl.text.trim().length < 6) {
+      passwordError.value = 'Enter your password (at least 6 characters).';
+      return;
+    }
+
+    passwordLoading.value = true;
+    passwordError.value = null;
+    final phone = normalizePhone(passwordPhoneCtrl.text);
+
+    try {
+      final data = await _repo.companyPasswordLogin(
+        phone: phone,
+        password: passwordCtrl.text,
+        role: selectedRole.value,
+      );
+      final token = data['accessToken']?.toString() ?? '';
+      if (token.isEmpty) {
+        throw Exception('Login failed: access token not received.');
+      }
+
+      final refreshToken = data['refreshToken']?.toString();
+      final user = data['user'] is Map
+          ? Map<String, dynamic>.from(data['user'])
+          : null;
+      final company = data['company'] is Map
+          ? Map<String, dynamic>.from(data['company'])
+          : null;
+
+      await _repo.persistSession(
+        accessToken: token,
+        refreshToken: refreshToken,
+        user: user,
+        phone: phone,
+        companyName: company?['name']?.toString() ??
+            user?['companyName']?.toString() ??
+            user?['fullName']?.toString(),
+        profileComplete: true,
+      );
+
+      passwordCtrl.clear();
+      selectedRole.value = null;
+      passwordError.value = null;
+      Get.offAll(() => const CompanyHomeView());
+    } catch (e) {
+      passwordError.value = ApiErrorParser.extractMessage(
+        e,
+        fallback: 'Unable to sign in. Check your phone number and password.',
+      );
+    } finally {
+      passwordLoading.value = false;
+    }
   }
 
   // ===================== SIGNUP ACTIONS =====================
