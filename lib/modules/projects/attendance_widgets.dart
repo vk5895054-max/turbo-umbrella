@@ -30,11 +30,16 @@ class AttendanceHelpers {
   }
 
   static bool isStaffCategory(Map<String, dynamic> item) {
+    final kind = (item['kind'] ?? '').toString().trim().toLowerCase();
+    if (kind == 'staff') return true;
+    if (kind == 'labour' || kind == 'labor') return false;
     final c = (item['category'] ?? '').toString().trim().toLowerCase();
     return c == 'staff' || c.startsWith('staff ') || c.contains('staff');
   }
 
   static String labourDisplayName(Map<String, dynamic> item) {
+    final name = (item['name'] ?? item['workerName'] ?? '').toString().trim();
+    if (name.isNotEmpty) return name;
     final remarks = (item['remarks'] ?? '').toString().trim();
     if (remarks.isNotEmpty) return remarks;
     final cat = (item['category'] ?? 'Labour').toString().trim();
@@ -143,16 +148,25 @@ class LabourHazriCard extends StatelessWidget {
       final name = AttendanceHelpers.labourDisplayName(item);
       final category = (item['category'] ?? 'Labour').toString();
       final isStaff = AttendanceHelpers.isStaffCategory(item);
+      final employer = (item['employer'] ?? 'company').toString();
+      final contractor = (item['contractor'] ?? '').toString().trim();
+      final employerLabel = employer == 'subcontractor'
+          ? (contractor.isNotEmpty ? contractor : 'Sub-contractor')
+          : 'Company';
       final accentColor = isStaff ? AppColors.primary : AppColors.warning;
-      final headcount = AttendanceHelpers.parseNum(item['headcount'], 1).toInt();
+      final headcount = AttendanceHelpers.parseNum(
+        item['headcount'],
+        1,
+      ).toInt();
       final dailyWage = AttendanceHelpers.parseNum(item['dailyWage']);
       final otHours = AttendanceHelpers.parseNum(item['overtimeHours']);
       final totalCost = AttendanceHelpers.labourItemCost(item);
       final itemDate = AttendanceHelpers.labourItemDate(item);
       final isForSelectedDate =
           !requireDateMatchForStatus || itemDate == selectedDate;
-      final dateText =
-          itemDate.isNotEmpty ? AppFormatters.shortDate(itemDate) : '';
+      final dateText = itemDate.isNotEmpty
+          ? AppFormatters.shortDate(itemDate)
+          : '';
       final activeMonth = selectedDate.length >= 7
           ? selectedDate.substring(0, 7)
           : AppFormatters.currentMonthIso();
@@ -167,13 +181,16 @@ class LabourHazriCard extends StatelessWidget {
         monthlySalary,
       );
       final takenThisMonth = AttendanceHelpers.parseNum(salaryInfo?['taken']);
-      final finalPaidThisMonth =
-          AttendanceHelpers.parseNum(salaryInfo?['finalPaid']);
+      final finalPaidThisMonth = AttendanceHelpers.parseNum(
+        salaryInfo?['finalPaid'],
+      );
       final leftThisMonth = salaryInfo != null
           ? AttendanceHelpers.parseNum(salaryInfo['left'])
           : (payableSalary - takenThisMonth - finalPaidThisMonth);
 
-      final genderRaw = (salaryInfo?['gender'] ?? item['gender'] ?? '').toString().trim();
+      final genderRaw = (salaryInfo?['gender'] ?? item['gender'] ?? '')
+          .toString()
+          .trim();
       final genderLabel = genderRaw.isEmpty
           ? null
           : '${genderRaw[0].toUpperCase()}${genderRaw.substring(1).toLowerCase()}';
@@ -187,17 +204,17 @@ class LabourHazriCard extends StatelessWidget {
       final statusLabel = st == null
           ? 'Not marked'
           : st == 'full'
-              ? 'Present'
-              : st == 'half'
-                  ? 'Half day'
-                  : 'Absent';
+          ? 'Present'
+          : st == 'half'
+          ? 'Half day'
+          : 'Absent';
       final statusColor = st == null
           ? AppColors.textMuted
           : st == 'full'
-              ? AppColors.success
-              : st == 'half'
-                  ? AppColors.warning
-                  : AppColors.error;
+          ? AppColors.success
+          : st == 'half'
+          ? AppColors.warning
+          : AppColors.error;
 
       final baseKey = ctrl.labourBusyBaseKey(item);
       final fullBusy = ctrl.isAttendanceBusy('$baseKey:full');
@@ -265,9 +282,10 @@ class LabourHazriCard extends StatelessWidget {
                       Text(
                         [
                           category,
-                          'Company',
+                          employerLabel,
                           if (headcount > 1) '$headcount workers',
-                          if (otHours > 0 && (isForSelectedDate || !allowMarkAttendance))
+                          if (otHours > 0 &&
+                              (isForSelectedDate || !allowMarkAttendance))
                             '${otHours == otHours.roundToDouble() ? otHours.toInt() : otHours}h OT',
                           if (showDateBadge && dateText.isNotEmpty) dateText,
                         ].join(' · '),
@@ -368,21 +386,27 @@ class LabourHazriCard extends StatelessWidget {
                   children: [
                     const Text(
                       'Overtime',
-                      style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
                     ),
                     Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.remove_circle_outline, size: 19),
+                          icon: const Icon(
+                            Icons.remove_circle_outline,
+                            size: 19,
+                          ),
                           visualDensity: VisualDensity.compact,
                           onPressed: anyBusy
                               ? null
                               : () => ctrl.adjustLabourOvertime(
-                                    siteId: siteId,
-                                    item: item,
-                                    targetDate: markDate,
-                                    delta: -1,
-                                  ),
+                                  siteId: siteId,
+                                  item: item,
+                                  targetDate: markDate,
+                                  delta: -1,
+                                ),
                         ),
                         if (otBusy)
                           const SizedBox(
@@ -404,11 +428,11 @@ class LabourHazriCard extends StatelessWidget {
                           onPressed: anyBusy
                               ? null
                               : () => ctrl.adjustLabourOvertime(
-                                    siteId: siteId,
-                                    item: item,
-                                    targetDate: markDate,
-                                    delta: 1,
-                                  ),
+                                  siteId: siteId,
+                                  item: item,
+                                  targetDate: markDate,
+                                  delta: 1,
+                                ),
                         ),
                       ],
                     ),
@@ -417,7 +441,10 @@ class LabourHazriCard extends StatelessWidget {
               ],
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(8),
@@ -438,7 +465,9 @@ class LabourHazriCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: leftThisMonth < 0 ? AppColors.error : AppColors.dark,
+                        color: leftThisMonth < 0
+                            ? AppColors.error
+                            : AppColors.dark,
                       ),
                     ),
                   ],
@@ -456,7 +485,10 @@ class LabourHazriCard extends StatelessWidget {
                     month: activeMonth,
                     item: item,
                   ),
-                  icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+                  icon: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 16,
+                  ),
                   label: const Text(
                     'Payments & advances',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
@@ -490,7 +522,10 @@ void showLabourPaymentsSheet(
   final fallbackName = AttendanceHelpers.labourDisplayName(item);
   final fallbackCategory = (item['category'] ?? 'Labour').toString();
   final fallbackWage = AttendanceHelpers.parseNum(item['dailyWage']);
-  final fallbackHeadcount = AttendanceHelpers.parseNum(item['headcount'], 1).toInt();
+  final fallbackHeadcount = AttendanceHelpers.parseNum(
+    item['headcount'],
+    1,
+  ).toInt();
   final workerKey = ctrl.labourItemIdentity(item);
 
   Widget payBox(String label, String val, Color color) {
@@ -553,8 +588,7 @@ void showLabourPaymentsSheet(
         final earnedWages = AttendanceHelpers.parseNum(
           salaryInfo?['earnedWages'],
         );
-        final presentDays =
-            (salaryInfo?['presentDays'] as num?)?.toInt() ?? 0;
+        final presentDays = (salaryInfo?['presentDays'] as num?)?.toInt() ?? 0;
         final taken = AttendanceHelpers.parseNum(salaryInfo?['taken']);
         final left = salaryInfo != null
             ? AttendanceHelpers.parseNum(salaryInfo['left'])
@@ -562,9 +596,9 @@ void showLabourPaymentsSheet(
         final rawPayments = salaryInfo?['payments'];
         final allPay = rawPayments is List
             ? rawPayments
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList()
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
             : <Map<String, dynamic>>[];
 
         return Column(
@@ -572,7 +606,11 @@ void showLabourPaymentsSheet(
           children: [
             Row(
               children: [
-                payBox('Wages', AppFormatters.inr(payableSalary), AppColors.dark),
+                payBox(
+                  'Wages',
+                  AppFormatters.inr(payableSalary),
+                  AppColors.dark,
+                ),
                 const SizedBox(width: 6),
                 payBox('Taken', AppFormatters.inr(taken), AppColors.warning),
                 const SizedBox(width: 6),
@@ -586,7 +624,10 @@ void showLabourPaymentsSheet(
             const SizedBox(height: 6),
             Text(
               '${AppFormatters.inr(dailyWage)}/day · ${AppFormatters.inr(monthlySalary)}/month · Earned ${AppFormatters.inr(earnedWages)} ($presentDays present)',
-              style: const TextStyle(fontSize: 10.5, color: AppColors.textMuted),
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: AppColors.textMuted,
+              ),
             ),
             const SizedBox(height: 12),
             Container(
@@ -642,7 +683,8 @@ void showLabourPaymentsSheet(
                       onPressed: submitting
                           ? null
                           : () async {
-                              final amt = int.tryParse(amtCtrl.text.trim()) ?? 0;
+                              final amt =
+                                  int.tryParse(amtCtrl.text.trim()) ?? 0;
                               if (amt <= 0) return;
                               setS(() => submitting = true);
                               final note = noteCtrl.text.trim();
@@ -717,8 +759,8 @@ void showLabourPaymentsSheet(
                     p['kind'] == 'advance'
                         ? 'Advance (peshgi)'
                         : p['kind'] == 'kharchi'
-                            ? 'Kharchi'
-                            : 'Final payment',
+                        ? 'Kharchi'
+                        : 'Final payment',
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -893,10 +935,10 @@ class HiredWorkerHazriCard extends StatelessWidget {
                       st == null
                           ? 'Not marked'
                           : st == 'full'
-                              ? 'Present'
-                              : st == 'half'
-                                  ? 'Half day'
-                                  : 'Absent',
+                          ? 'Present'
+                          : st == 'half'
+                          ? 'Half day'
+                          : 'Absent',
                       style: const TextStyle(
                         fontSize: 10,
                         color: AppColors.textMuted,
@@ -969,11 +1011,11 @@ class HiredWorkerHazriCard extends StatelessWidget {
                         onPressed: anyBusy
                             ? null
                             : () => ctrl.adjustOvertime(
-                                  siteId: siteId,
-                                  date: selectedDate,
-                                  workerId: wid,
-                                  delta: -1,
-                                ),
+                                siteId: siteId,
+                                date: selectedDate,
+                                workerId: wid,
+                                delta: -1,
+                              ),
                       ),
                       if (otBusy)
                         const SizedBox(
@@ -995,11 +1037,11 @@ class HiredWorkerHazriCard extends StatelessWidget {
                         onPressed: anyBusy
                             ? null
                             : () => ctrl.adjustOvertime(
-                                  siteId: siteId,
-                                  date: selectedDate,
-                                  workerId: wid,
-                                  delta: 1,
-                                ),
+                                siteId: siteId,
+                                date: selectedDate,
+                                workerId: wid,
+                                delta: 1,
+                              ),
                       ),
                     ],
                   ),

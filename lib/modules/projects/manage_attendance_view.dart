@@ -12,6 +12,7 @@ class ManageAttendanceView extends StatefulWidget {
   final Map<String, dynamic> site;
   final String initialDate;
   final String initialEmployer;
+  final String initialContractor;
   final void Function(Map<String, dynamic> worker)? onOpenPayments;
 
   const ManageAttendanceView({
@@ -19,6 +20,7 @@ class ManageAttendanceView extends StatefulWidget {
     required this.site,
     required this.initialDate,
     this.initialEmployer = 'company',
+    this.initialContractor = '',
     this.onOpenPayments,
   });
 
@@ -38,7 +40,8 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
   // Selection / delete
   bool _selectMode = false;
   bool _deleting = false;
-  final Set<String> _selected = <String>{}; // 'W:<id>' (hired worker) | 'L:<id>' (labour entry)
+  final Set<String> _selected =
+      <String>{}; // 'W:<id>' (hired worker) | 'L:<id>' (labour entry)
 
   String get _siteId => widget.site['id'].toString();
 
@@ -82,13 +85,13 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
   }
 
   void _exitSelectMode() => setState(() {
-        _selectMode = false;
-        _selected.clear();
-      });
+    _selectMode = false;
+    _selected.clear();
+  });
 
   void _toggle(String key) => setState(() {
-        if (!_selected.add(key)) _selected.remove(key);
-      });
+    if (!_selected.add(key)) _selected.remove(key);
+  });
 
   Future<bool> _confirm(String title, String message) async {
     final ok = await showDialog<bool>(
@@ -105,7 +108,10 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
               'Delete',
-              style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w800),
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
         ],
@@ -153,11 +159,11 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
     _toast(failed == 0 ? 'Deleted $ok' : 'Deleted $ok · $failed failed');
   }
 
-  Future<void> _deleteOne({
-    required String key,
-    required String name,
-  }) async {
-    final yes = await _confirm('Delete $name?', 'This record will be removed from this site.');
+  Future<void> _deleteOne({required String key, required String name}) async {
+    final yes = await _confirm(
+      'Delete $name?',
+      'This record will be removed from this site.',
+    );
     if (yes) await _deleteKeys([key]);
   }
 
@@ -175,14 +181,22 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
   void _openAddSheet(String kind) {
     final nameCtrl = TextEditingController();
     final roleCtrl = TextEditingController();
-    final rateCtrl = TextEditingController(text: kind == 'staff' ? '1800' : '600');
+    final rateCtrl = TextEditingController(
+      text: kind == 'staff' ? '1800' : '600',
+    );
+    final contractorCtrl = TextEditingController(
+      text: widget.initialEmployer == 'subcontractor'
+          ? widget.initialContractor
+          : '',
+    );
     var gender = 'male';
     var payMode = 'daily';
 
     showPortalSheet(
       context,
       title: kind == 'staff' ? 'Add staff' : 'Add labour',
-      subtitle: '${widget.site['name']} · ${AppFormatters.mediumDate(_selectedDate)}',
+      subtitle:
+          '${widget.site['name']} · ${AppFormatters.mediumDate(_selectedDate)}',
       builder: (ctx) => StatefulBuilder(
         builder: (_, setS) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,7 +205,9 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
               controller: nameCtrl,
               decoration: InputDecoration(
                 labelText: 'Name',
-                hintText: kind == 'staff' ? 'e.g. Priya Sharma' : 'e.g. Ramesh Yadav',
+                hintText: kind == 'staff'
+                    ? 'e.g. Priya Sharma'
+                    : 'e.g. Ramesh Yadav',
               ),
             ),
             const SizedBox(height: 10),
@@ -207,7 +223,11 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
             SegmentedBar<String>(
               value: gender,
               onChanged: (v) => setS(() => gender = v),
-              options: const [('male', 'Male'), ('female', 'Female'), ('other', 'Other')],
+              options: const [
+                ('male', 'Male'),
+                ('female', 'Female'),
+                ('other', 'Other'),
+              ],
             ),
             const SizedBox(height: 10),
             const Text(
@@ -229,19 +249,33 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
               controller: rateCtrl,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                labelText: payMode == 'monthly' ? 'Monthly salary (₹)' : 'Daily rate (₹)',
+                labelText: payMode == 'monthly'
+                    ? 'Monthly salary (₹)'
+                    : 'Daily rate (₹)',
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: roleCtrl,
               decoration: InputDecoration(
-                labelText: kind == 'staff' ? 'Role (optional)' : 'Trade (optional)',
+                labelText: kind == 'staff'
+                    ? 'Role (optional)'
+                    : 'Trade (optional)',
                 hintText: kind == 'staff'
                     ? 'Site engineer, supervisor…'
                     : 'Mason, painter, helper…',
               ),
             ),
+            if (widget.initialEmployer == 'subcontractor') ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: contractorCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Contractor',
+                  hintText: 'e.g. Rajesh Labour Co.',
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
@@ -261,6 +295,10 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                     'role': roleCtrl.text.trim().isEmpty
                         ? (kind == 'staff' ? 'Staff' : 'Labour')
                         : roleCtrl.text.trim(),
+                    if (widget.initialEmployer == 'subcontractor')
+                      'contractor': contractorCtrl.text.trim().isEmpty
+                          ? 'Unassigned'
+                          : contractorCtrl.text.trim(),
                     'dailyRate': payMode == 'monthly'
                         ? (rate / 30).round().clamp(1, rate)
                         : rate,
@@ -289,9 +327,9 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
       behavior: HitTestBehavior.translucent,
       onLongPress: canDelete && !_selectMode
           ? () => setState(() {
-                _selectMode = true;
-                _selected.add(key);
-              })
+              _selectMode = true;
+              _selected.add(key);
+            })
           : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -308,8 +346,14 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
             IconButton(
               tooltip: 'Delete',
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.error),
-              onPressed: _deleting ? null : () => _deleteOne(key: key, name: name),
+              icon: const Icon(
+                Icons.delete_outline,
+                size: 20,
+                color: AppColors.error,
+              ),
+              onPressed: _deleting
+                  ? null
+                  : () => _deleteOne(key: key, name: name),
             ),
         ],
       ),
@@ -320,6 +364,11 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
 
   @override
   Widget build(BuildContext context) {
+    final todayIso = AppFormatters.todayIso();
+    final isToday = _selectedDate == todayIso;
+    final dateLabel = isToday
+        ? '${AppFormatters.mediumDate(_selectedDate)} (Today)'
+        : AppFormatters.mediumDate(_selectedDate);
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -331,17 +380,23 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
             ),
             Text(
-              '${widget.site['name'] ?? 'Site'} · ${_showAllDays ? 'All days' : AppFormatters.mediumDate(_selectedDate)}',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+              '${widget.site['name'] ?? 'Site'} · ${_showAllDays ? 'All days' : dateLabel}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textMuted,
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
             tooltip: _selectMode ? 'Cancel selection' : 'Select',
-            icon: Icon(_selectMode ? Icons.close_rounded : Icons.checklist_rounded),
-            onPressed: () =>
-                _selectMode ? _exitSelectMode() : setState(() => _selectMode = true),
+            icon: Icon(
+              _selectMode ? Icons.close_rounded : Icons.checklist_rounded,
+            ),
+            onPressed: () => _selectMode
+                ? _exitSelectMode()
+                : setState(() => _selectMode = true),
           ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -354,66 +409,111 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
         ],
       ),
       body: Obx(() {
-        final allWorkers = (_ctrl.workersBySite[_siteId] ?? [])
-            .where((w) => w['employer'] == widget.initialEmployer)
-            .toList();
+        final allWorkers = (_ctrl.workersBySite[_siteId] ?? []).where((w) {
+          if (w['employer'] != widget.initialEmployer) return false;
+          if (widget.initialEmployer == 'subcontractor' &&
+              widget.initialContractor.isNotEmpty &&
+              (w['contractor'] ?? 'Unassigned').toString() !=
+                  widget.initialContractor) {
+            return false;
+          }
+          return true;
+        }).toList();
         final att = _ctrl.attendanceBySite[_siteId] ?? {};
         final dayMap = att[_selectedDate] ?? {};
 
-        final allLabour = widget.initialEmployer == 'company'
-            ? (_ctrl.labourByCategoryBySite[_siteId] ?? <Map<String, dynamic>>[])
-            : <Map<String, dynamic>>[];
+        final allLabour =
+            (_ctrl.labourByCategoryBySite[_siteId] ?? <Map<String, dynamic>>[])
+                .where((item) {
+                  final emp = (item['employer'] ?? 'company').toString();
+                  if (emp != widget.initialEmployer) return false;
+                  if (widget.initialEmployer == 'subcontractor' &&
+                      widget.initialContractor.isNotEmpty &&
+                      (item['contractor'] ?? 'Unassigned').toString() !=
+                          widget.initialContractor) {
+                    return false;
+                  }
+                  return true;
+                })
+                .toList();
 
-        final availableDates = allLabour
-            .map(AttendanceHelpers.labourItemDate)
-            .where((d) => d.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort((a, b) => b.compareTo(a));
+        final availableDates =
+            allLabour
+                .map(AttendanceHelpers.labourItemDate)
+                .where((d) => d.isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort((a, b) => b.compareTo(a));
+
+        final sortedLabour = [...allLabour]
+          ..sort((a, b) {
+            final cmp = AttendanceHelpers.labourItemDate(
+              b,
+            ).compareTo(AttendanceHelpers.labourItemDate(a));
+            if (cmp != 0) return cmp;
+            return (b['createdAt'] ?? '').toString().compareTo(
+              (a['createdAt'] ?? '').toString(),
+            );
+          });
+
+        List<Map<String, dynamic>> rosterForDate(String targetDate) {
+          final result = <Map<String, dynamic>>[];
+          final seen = <String>{};
+          for (final item in sortedLabour) {
+            if (AttendanceHelpers.labourItemDate(item) != targetDate) continue;
+            if (seen.add(_ctrl.labourItemIdentity(item))) result.add(item);
+          }
+          for (final item in sortedLabour) {
+            if (AttendanceHelpers.labourItemDate(item) == targetDate) continue;
+            if (seen.add(_ctrl.labourItemIdentity(item))) result.add(item);
+          }
+          return result;
+        }
 
         final baseLabour = _showAllDays
-            ? ([...allLabour]..sort((a, b) {
-                final cmp = AttendanceHelpers.labourItemDate(b)
-                    .compareTo(AttendanceHelpers.labourItemDate(a));
-                if (cmp != 0) return cmp;
-                return (b['createdAt'] ?? '')
-                    .toString()
-                    .compareTo((a['createdAt'] ?? '').toString());
-              }))
-            : _ctrl.siteLabourRosterForDate(_siteId, _selectedDate);
+            ? sortedLabour
+            : rosterForDate(_selectedDate);
 
-        final staffCount = baseLabour
+        final staffCount =
+            baseLabour
                 .where(AttendanceHelpers.isStaffCategory)
                 .fold<int>(
-                    0,
-                    (s, e) =>
-                        s + AttendanceHelpers.parseNum(e['headcount'], 1).toInt()) +
+                  0,
+                  (s, e) =>
+                      s + AttendanceHelpers.parseNum(e['headcount'], 1).toInt(),
+                ) +
             allWorkers.where((w) => w['kind'] == 'staff').length;
-        final labourCount = baseLabour
+        final labourCount =
+            baseLabour
                 .where((e) => !AttendanceHelpers.isStaffCategory(e))
                 .fold<int>(
-                    0,
-                    (s, e) =>
-                        s + AttendanceHelpers.parseNum(e['headcount'], 1).toInt()) +
+                  0,
+                  (s, e) =>
+                      s + AttendanceHelpers.parseNum(e['headcount'], 1).toInt(),
+                ) +
             allWorkers.where((w) => w['kind'] != 'staff').length;
 
-        final effectiveFilter = (_categoryFilter == 'staff' && staffCount == 0) ||
+        final effectiveFilter =
+            (_categoryFilter == 'staff' && staffCount == 0) ||
                 (_categoryFilter == 'labour' && labourCount == 0)
             ? 'all'
             : _categoryFilter;
 
         // category filter + search
         final filteredLabour = baseLabour.where((item) {
-          if (effectiveFilter == 'staff' && !AttendanceHelpers.isStaffCategory(item)) {
+          if (effectiveFilter == 'staff' &&
+              !AttendanceHelpers.isStaffCategory(item)) {
             return false;
           }
-          if (effectiveFilter == 'labour' && AttendanceHelpers.isStaffCategory(item)) {
+          if (effectiveFilter == 'labour' &&
+              AttendanceHelpers.isStaffCategory(item)) {
             return false;
           }
           return _matchesQuery(_query, [
             AttendanceHelpers.labourDisplayName(item),
             (item['category'] ?? '').toString(),
             (item['role'] ?? '').toString(),
+            (item['contractor'] ?? '').toString(),
           ]);
         }).toList();
 
@@ -434,10 +534,11 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
         final visibleKeys = <String>[
           for (final item in filteredLabour)
             if (_labourId(item).isNotEmpty) _labourKey(item),
-          if (!_showAllDays) for (final w in filteredWorkers) _workerKey(w),
+          if (!_showAllDays)
+            for (final w in filteredWorkers) _workerKey(w),
         ];
-        final allSelected = visibleKeys.isNotEmpty &&
-            visibleKeys.every(_selected.contains);
+        final allSelected =
+            visibleKeys.isNotEmpty && visibleKeys.every(_selected.contains);
         final someSelected = visibleKeys.any(_selected.contains);
 
         var presentCount = 0;
@@ -486,12 +587,13 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
           }
         }
 
-        final markAllLabourBusy =
-            _ctrl.isAttendanceBusy('mark_all_labour:$_siteId:$_selectedDate');
-        final markAllWorkersBusy =
-            _ctrl.isAttendanceBusy('mark_all_workers:$_siteId:$_selectedDate');
+        final markAllLabourBusy = _ctrl.isAttendanceBusy(
+          'mark_all_labour:$_siteId:$_selectedDate',
+        );
+        final markAllWorkersBusy = _ctrl.isAttendanceBusy(
+          'mark_all_workers:$_siteId:$_selectedDate',
+        );
         final markAllBusy = markAllLabourBusy || markAllWorkersBusy;
-        final todayIso = AppFormatters.todayIso();
 
         return RefreshIndicator(
           onRefresh: () => _ctrl.loadSiteData(_siteId),
@@ -521,7 +623,7 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                             child: Text(
                               _showAllDays
                                   ? 'All recorded days (${allLabour.length})'
-                                  : AppFormatters.mediumDate(_selectedDate),
+                                  : dateLabel,
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w800,
@@ -538,8 +640,11 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                               _selected.clear();
                             }),
                             child: const Text(
-                              'Today',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                              'Go to today',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         IconButton(
@@ -577,19 +682,30 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                             ...availableDates.take(8).map((d) {
                               final sel = !_showAllDays && d == _selectedDate;
                               final count = allLabour
-                                  .where((item) =>
-                                      AttendanceHelpers.labourItemDate(item) == d)
+                                  .where(
+                                    (item) =>
+                                        AttendanceHelpers.labourItemDate(
+                                          item,
+                                        ) ==
+                                        d,
+                                  )
                                   .length;
                               return Padding(
                                 padding: const EdgeInsets.only(right: 6),
                                 child: ChoiceChip(
-                                  label: Text('${AppFormatters.shortDate(d)} ($count)'),
+                                  label: Text(
+                                    d == todayIso
+                                        ? 'Today · ${AppFormatters.shortDate(d)} ($count)'
+                                        : '${AppFormatters.shortDate(d)} ($count)',
+                                  ),
                                   selected: sel,
                                   selectedColor: AppColors.dark,
                                   labelStyle: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
-                                    color: sel ? Colors.white : AppColors.textSecondary,
+                                    color: sel
+                                        ? Colors.white
+                                        : AppColors.textSecondary,
                                   ),
                                   onSelected: (_) {
                                     setState(() {
@@ -676,7 +792,10 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
               if (_selectMode)
                 Container(
                   margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.primarySoft,
                     borderRadius: BorderRadius.circular(12),
@@ -685,19 +804,21 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                   child: Row(
                     children: [
                       Checkbox(
-                        value: allSelected ? true : (someSelected ? null : false),
+                        value: allSelected
+                            ? true
+                            : (someSelected ? null : false),
                         tristate: true,
                         activeColor: AppColors.dark,
                         visualDensity: VisualDensity.compact,
                         onChanged: visibleKeys.isEmpty
                             ? null
                             : (_) => setState(() {
-                                  if (allSelected) {
-                                    _selected.removeAll(visibleKeys);
-                                  } else {
-                                    _selected.addAll(visibleKeys);
-                                  }
-                                }),
+                                if (allSelected) {
+                                  _selected.removeAll(visibleKeys);
+                                } else {
+                                  _selected.addAll(visibleKeys);
+                                }
+                              }),
                       ),
                       Expanded(
                         child: Text(
@@ -715,24 +836,32 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.error,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
                         ),
-                        onPressed:
-                            _selected.isEmpty || _deleting ? null : _deleteSelected,
+                        onPressed: _selected.isEmpty || _deleting
+                            ? null
+                            : _deleteSelected,
                         icon: _deleting
                             ? const SizedBox(
                                 width: 14,
                                 height: 14,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  valueColor:
-                                      AlwaysStoppedAnimation<Color>(Colors.white),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    Colors.white,
+                                  ),
                                 ),
                               )
                             : const Icon(Icons.delete_outline, size: 17),
                         label: Text(
                           'Delete${_selected.isEmpty ? '' : ' (${_selected.length})'}',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ],
@@ -743,7 +872,10 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
               if (filteredLabour.isNotEmpty || filteredWorkers.isNotEmpty)
                 Container(
                   margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(12),
@@ -839,11 +971,15 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                                   height: 14,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    valueColor:
-                                        AlwaysStoppedAnimation<Color>(Colors.white),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Colors.white,
+                                    ),
                                   ),
                                 )
-                              : const Text('Mark all', style: TextStyle(fontSize: 11)),
+                              : const Text(
+                                  'Mark all',
+                                  style: TextStyle(fontSize: 11),
+                                ),
                         ),
                     ],
                   ),
@@ -889,8 +1025,10 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                       siteName: (widget.site['name'] ?? 'Site').toString(),
                       selectedDate: _selectedDate,
                       item: item,
-                      showDateBadge: _showAllDays ||
-                          AttendanceHelpers.labourItemDate(item) != _selectedDate,
+                      showDateBadge:
+                          _showAllDays ||
+                          AttendanceHelpers.labourItemDate(item) !=
+                              _selectedDate,
                       requireDateMatchForStatus: !_showAllDays,
                     ),
                   ),
@@ -899,7 +1037,8 @@ class _ManageAttendanceViewState extends State<ManageAttendanceView> {
                   ...filteredWorkers.map((w) {
                     final wid = w['id'].toString();
                     final uid = (w['userId'] ?? '').toString();
-                    final rec = dayMap[wid] ?? (uid.isNotEmpty ? dayMap[uid] : null);
+                    final rec =
+                        dayMap[wid] ?? (uid.isNotEmpty ? dayMap[uid] : null);
                     return _selectableRow(
                       key: _workerKey(w),
                       name: (w['name'] ?? 'worker').toString(),

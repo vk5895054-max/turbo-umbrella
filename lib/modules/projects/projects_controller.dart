@@ -35,6 +35,11 @@ class ProjectsController extends GetxController {
   final parties = <Map<String, dynamic>>[].obs;
   final closedMonths = <String>[].obs;
 
+  // Guards against a previous account's in-flight load overwriting the
+  // current member's data after a logout/login switch.
+  int _dataGeneration = 0;
+  int? _loadingGeneration;
+
   @override
   void onInit() {
     super.onInit();
@@ -45,6 +50,30 @@ class ProjectsController extends GetxController {
   void onClose() {
     searchCtrl.dispose();
     super.onClose();
+  }
+
+  /// Drops cached company data so the next member never sees projects/sites
+  /// belonging to the previously signed-in account.
+  void clearCachedData() {
+    _dataGeneration++;
+    projects.clear();
+    sites.clear();
+    workersBySite.clear();
+    attendanceBySite.clear();
+    paymentsBySite.clear();
+    stockBySite.clear();
+    inventoryBySite.clear();
+    requestsBySite.clear();
+    fleetMachines.clear();
+    fleetLogsBySite.clear();
+    siteDocumentsBySite.clear();
+    labourByCategoryBySite.clear();
+    labourSalaryBySite.clear();
+    attendanceActionBusy.clear();
+    cashEntries.clear();
+    cashEdits.clear();
+    parties.clear();
+    closedMonths.clear();
   }
 
   // ===================== COMPUTED GETTERS =====================
@@ -127,7 +156,9 @@ class ProjectsController extends GetxController {
       total += headcount;
 
       final rawDate = (item['date'] ?? '').toString();
-      final itemDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+      final itemDate = rawDate.length >= 10
+          ? rawDate.substring(0, 10)
+          : rawDate;
       if (itemDate != date) {
         unmarked += headcount;
         continue;
@@ -180,7 +211,10 @@ class ProjectsController extends GetxController {
     final today = AppFormatters.todayIso();
     var count = 0;
     for (final s in sites) {
-      count += (siteDayAttendanceStats(s['id'].toString(), today)['marked'] as int?) ?? 0;
+      count +=
+          (siteDayAttendanceStats(s['id'].toString(), today)['marked']
+              as int?) ??
+          0;
     }
     return count;
   }
@@ -189,7 +223,10 @@ class ProjectsController extends GetxController {
     final today = AppFormatters.todayIso();
     var count = 0;
     for (final s in sites) {
-      count += (siteDayAttendanceStats(s['id'].toString(), today)['present'] as int?) ?? 0;
+      count +=
+          (siteDayAttendanceStats(s['id'].toString(), today)['present']
+              as int?) ??
+          0;
     }
     return count;
   }
@@ -220,6 +257,9 @@ class ProjectsController extends GetxController {
   // ===================== LOAD ALL =====================
 
   Future<void> loadAll() async {
+    final generation = _dataGeneration;
+    if (_loadingGeneration == generation) return;
+    _loadingGeneration = generation;
     loading.value = true;
     try {
       final results = await Future.wait([
@@ -231,6 +271,8 @@ class ProjectsController extends GetxController {
         _repo.getParties().catchError((_) => <Map<String, dynamic>>[]),
         _repo.getClosedMonths().catchError((_) => <String>[]),
       ]);
+      // A newer session cleared/reloaded while this request was in flight.
+      if (generation != _dataGeneration) return;
 
       projects.assignAll(results[0] as List<Map<String, dynamic>>);
       sites.assignAll(results[1] as List<Map<String, dynamic>>);
@@ -240,32 +282,54 @@ class ProjectsController extends GetxController {
       parties.assignAll(results[5] as List<Map<String, dynamic>>);
       closedMonths.assignAll(results[6] as List<String>);
 
-      await Future.wait(sites.map((s) => _loadSiteData(s['id'].toString())));
+      await Future.wait(
+        sites.map((s) => _loadSiteData(s['id'].toString(), generation)),
+      );
     } catch (e) {
       debugPrint('Error loading projects data: $e');
     } finally {
-      loading.value = false;
+      if (_loadingGeneration == generation) {
+        _loadingGeneration = null;
+        loading.value = false;
+      }
     }
   }
 
-  Future<void> _loadSiteData(String siteId) async {
+  Future<void> _loadSiteData(String siteId, [int? generation]) async {
+    final gen = generation ?? _dataGeneration;
     try {
       final results = await Future.wait([
-        _repo.getSiteWorkers(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getSiteAttendance(siteId).catchError(
-              (_) => <String, Map<String, Map<String, dynamic>>>{},
-            ),
-        _repo.getWorkerPayments(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getSiteStock(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getInventoryLedger(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getMaterialRequests(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getFleetLogs(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getSiteDocuments(siteId).catchError((_) => <Map<String, dynamic>>[]),
-        _repo.getSiteLabourByCategory(siteId).catchError((_) => <Map<String, dynamic>>[]),
         _repo
-            .getLabourMonthlySalary(siteId, month: AppFormatters.currentMonthIso())
+            .getSiteWorkers(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getSiteAttendance(siteId)
+            .catchError((_) => <String, Map<String, Map<String, dynamic>>>{}),
+        _repo
+            .getWorkerPayments(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo.getSiteStock(siteId).catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getInventoryLedger(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getMaterialRequests(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo.getFleetLogs(siteId).catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getSiteDocuments(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getSiteLabourByCategory(siteId)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        _repo
+            .getLabourMonthlySalary(
+              siteId,
+              month: AppFormatters.currentMonthIso(),
+            )
             .catchError((_) => <String, dynamic>{}),
       ]);
+      if (gen != _dataGeneration) return;
 
       workersBySite[siteId] = results[0] as List<Map<String, dynamic>>;
       attendanceBySite[siteId] =
@@ -311,7 +375,11 @@ class ProjectsController extends GetxController {
       final result = await _repo.updateProject(id, body);
       final idx = projects.indexWhere((p) => p['id'].toString() == id);
       if (idx != -1) {
-        projects[idx] = _extractItem(result, {...projects[idx], ...body, 'id': id});
+        projects[idx] = _extractItem(result, {
+          ...projects[idx],
+          ...body,
+          'id': id,
+        });
       }
       return result;
     } catch (e) {
@@ -430,7 +498,11 @@ class ProjectsController extends GetxController {
       final list = workersBySite[siteId] ?? [];
       final idx = list.indexWhere((w) => w['id'].toString() == workerId);
       if (idx != -1) {
-        list[idx] = _extractItem(result, {...list[idx], ...body, 'id': workerId});
+        list[idx] = _extractItem(result, {
+          ...list[idx],
+          ...body,
+          'id': workerId,
+        });
         workersBySite.refresh();
       }
       return result;
@@ -440,10 +512,7 @@ class ProjectsController extends GetxController {
     }
   }
 
-  Future<bool> deleteWorker(
-    String siteId,
-    String workerId,
-  ) async {
+  Future<bool> deleteWorker(String siteId, String workerId) async {
     try {
       final result = await _repo.deleteSiteWorker(siteId, workerId);
       if (result['success'] == false) return false;
@@ -456,17 +525,18 @@ class ProjectsController extends GetxController {
     }
   }
 
-  Future<bool> deleteLabourEntry(
-    String siteId,
-    String entryId,
-  ) async {
+  Future<bool> deleteLabourEntry(String siteId, String entryId) async {
     try {
       final result = await _repo.deleteLabourEntry(siteId, entryId);
       if (result['success'] == false) return false;
-      labourByCategoryBySite[siteId]
-          ?.removeWhere((e) => (e['id'] ?? e['_id']).toString() == entryId);
+      labourByCategoryBySite[siteId]?.removeWhere(
+        (e) => (e['id'] ?? e['_id']).toString() == entryId,
+      );
       labourByCategoryBySite.refresh();
-      await fetchLabourMonthlySalary(siteId, month: AppFormatters.currentMonthIso());
+      await fetchLabourMonthlySalary(
+        siteId,
+        month: AppFormatters.currentMonthIso(),
+      );
       return true;
     } catch (e) {
       debugPrint('Error deleting labour entry: $e');
@@ -496,7 +566,9 @@ class ProjectsController extends GetxController {
   ) async {
     try {
       final result = await _repo.deleteWorkerPayment(siteId, paymentId);
-      paymentsBySite[siteId]?.removeWhere((p) => p['id'].toString() == paymentId);
+      paymentsBySite[siteId]?.removeWhere(
+        (p) => p['id'].toString() == paymentId,
+      );
       paymentsBySite.refresh();
       return result;
     } catch (e) {
@@ -518,6 +590,9 @@ class ProjectsController extends GetxController {
 
     final siteAtt = attendanceBySite.putIfAbsent(siteId, () => {});
     final dayAtt = siteAtt.putIfAbsent(date, () => {});
+    final previous = dayAtt[workerId] == null
+        ? null
+        : Map<String, dynamic>.from(dayAtt[workerId] as Map);
     final existingOt = (dayAtt[workerId]?['otHours'] as num?)?.toInt() ?? 0;
     final nextOt = status == 'absent' ? 0 : (otHours ?? existingOt);
     dayAtt[workerId] = {'status': status, 'otHours': nextOt};
@@ -533,6 +608,12 @@ class ProjectsController extends GetxController {
       );
     } catch (e) {
       debugPrint('Error marking attendance: $e');
+      if (previous == null) {
+        dayAtt.remove(workerId);
+      } else {
+        dayAtt[workerId] = previous;
+      }
+      attendanceBySite.refresh();
       return {'success': false, 'message': e.toString()};
     } finally {
       attendanceActionBusy.remove(busyKey);
@@ -559,11 +640,21 @@ class ProjectsController extends GetxController {
     attendanceBySite.refresh();
 
     try {
-      return await _repo.markAllAttendancePresent(
+      final result = await _repo.markAllAttendancePresent(
         siteId: siteId,
         date: date,
         workerIds: workerIds,
       );
+      final failed = (result['failedWorkerIds'] as List?)
+          ?.map((e) => e.toString())
+          .toSet();
+      if (failed != null && failed.isNotEmpty) {
+        for (final wid in failed) {
+          dayAtt.remove(wid);
+        }
+        attendanceBySite.refresh();
+      }
+      return result;
     } catch (e) {
       debugPrint('Error marking all present: $e');
       return {'success': false, 'message': e.toString()};
@@ -592,6 +683,7 @@ class ProjectsController extends GetxController {
     final status = (existing['status'] ?? 'full').toString();
     final curOt = (existing['otHours'] as num?)?.toInt() ?? 0;
     final nextOt = (curOt + delta).clamp(0, 12);
+    final previous = Map<String, dynamic>.from(existing as Map);
     dayAtt[workerId] = {'status': status, 'otHours': nextOt};
     attendanceBySite.refresh();
 
@@ -605,6 +697,8 @@ class ProjectsController extends GetxController {
       );
     } catch (e) {
       debugPrint('Error adjusting overtime: $e');
+      dayAtt[workerId] = previous;
+      attendanceBySite.refresh();
       return {'success': false, 'message': e.toString()};
     } finally {
       attendanceActionBusy.remove(busyKey);
@@ -615,7 +709,19 @@ class ProjectsController extends GetxController {
   String labourItemIdentity(Map<String, dynamic> item) {
     final remarks = (item['remarks'] ?? '').toString().trim().toLowerCase();
     final cat = (item['category'] ?? 'labour').toString().trim().toLowerCase();
-    if (remarks.isNotEmpty) return '$remarks||$cat';
+    final employer = (item['employer'] ?? 'company')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final contractor = (item['contractor'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (remarks.isNotEmpty) {
+      return employer == 'subcontractor'
+          ? '$remarks||$cat||sub||$contractor'
+          : '$remarks||$cat';
+    }
     return 'id:${item['id'] ?? ''}';
   }
 
@@ -636,14 +742,15 @@ class ProjectsController extends GetxController {
     final allLabour = labourByCategoryBySite[siteId] ?? const [];
     if (allLabour.isEmpty) return const [];
 
-    final sorted = [...allLabour]..sort((a, b) {
+    final sorted = [...allLabour]
+      ..sort((a, b) {
         final dA = (a['date'] ?? '').toString();
         final dB = (b['date'] ?? '').toString();
         final dateCmp = dB.compareTo(dA);
         if (dateCmp != 0) return dateCmp;
-        return (b['createdAt'] ?? '')
-            .toString()
-            .compareTo((a['createdAt'] ?? '').toString());
+        return (b['createdAt'] ?? '').toString().compareTo(
+          (a['createdAt'] ?? '').toString(),
+        );
       });
 
     final result = <Map<String, dynamic>>[];
@@ -652,17 +759,21 @@ class ProjectsController extends GetxController {
     // 1. Include all records that already exist on targetDate.
     for (final item in sorted) {
       final rawDate = (item['date'] ?? '').toString();
-      final itemDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
-      if (itemDate == targetDate) {
+      final itemDate = rawDate.length >= 10
+          ? rawDate.substring(0, 10)
+          : rawDate;
+      if (itemDate == targetDate &&
+          seenIdentities.add(labourItemIdentity(item))) {
         result.add(item);
-        seenIdentities.add(labourItemIdentity(item));
       }
     }
 
     // 2. Include every distinct staff/labour from all other days as unmarked templates.
     for (final item in sorted) {
       final rawDate = (item['date'] ?? '').toString();
-      final itemDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+      final itemDate = rawDate.length >= 10
+          ? rawDate.substring(0, 10)
+          : rawDate;
       if (itemDate == targetDate) continue;
       final identity = labourItemIdentity(item);
       if (seenIdentities.add(identity)) {
@@ -676,14 +787,15 @@ class ProjectsController extends GetxController {
   List<Map<String, dynamic>> allDistinctLabourRoster(String siteId) {
     final allLabour = labourByCategoryBySite[siteId] ?? const [];
     if (allLabour.isEmpty) return const [];
-    final sorted = [...allLabour]..sort((a, b) {
+    final sorted = [...allLabour]
+      ..sort((a, b) {
         final dA = (a['date'] ?? '').toString();
         final dB = (b['date'] ?? '').toString();
         final dateCmp = dB.compareTo(dA);
         if (dateCmp != 0) return dateCmp;
-        return (b['createdAt'] ?? '')
-            .toString()
-            .compareTo((a['createdAt'] ?? '').toString());
+        return (b['createdAt'] ?? '').toString().compareTo(
+          (a['createdAt'] ?? '').toString(),
+        );
       });
     final seen = <String>{};
     final result = <Map<String, dynamic>>[];
@@ -716,10 +828,15 @@ class ProjectsController extends GetxController {
     final rawDate = (item['date'] ?? '').toString();
     final itemDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
     final apiStatus = _localToApiAttendanceStatus(status);
-    final headcount = (num.tryParse((item['headcount'] ?? 1).toString()) ?? 1).toInt();
+    final headcount = (num.tryParse((item['headcount'] ?? 1).toString()) ?? 1)
+        .toInt();
     final dailyWage = double.tryParse((item['dailyWage'] ?? 0).toString()) ?? 0;
     final curOt = double.tryParse((item['overtimeHours'] ?? 0).toString()) ?? 0;
-    final nextOt = status == 'absent' ? 0.0 : (otHours?.toDouble() ?? curOt);
+    final isSameDay = recordId.isNotEmpty && itemDate == targetDate;
+    // Never copy overtime from a previous day's record into a new day.
+    final nextOt = status == 'absent'
+        ? 0.0
+        : (otHours?.toDouble() ?? (isSameDay ? curOt : 0.0));
     final busyKey = '${labourBusyBaseKey(item)}:${busySuffix ?? status}';
 
     attendanceActionBusy.add(busyKey);
@@ -727,14 +844,16 @@ class ProjectsController extends GetxController {
 
     try {
       Map<String, dynamic> result;
-      if (recordId.isNotEmpty && itemDate == targetDate) {
+      if (isSameDay) {
         final list = labourByCategoryBySite[siteId] ?? [];
         final idx = list.indexWhere((e) => e['id'].toString() == recordId);
         if (idx != -1) {
           final otRate = dailyWage > 0 ? (dailyWage / 8) * 1.5 : 0.0;
           final base = status == 'absent'
               ? 0.0
-              : (status == 'half' ? (headcount * dailyWage) / 2 : headcount * dailyWage);
+              : (status == 'half'
+                    ? (headcount * dailyWage) / 2
+                    : headcount * dailyWage);
           final nextCost = status == 'absent' ? 0.0 : base + (nextOt * otRate);
           list[idx] = {
             ...list[idx],
@@ -751,10 +870,21 @@ class ProjectsController extends GetxController {
           overtimeHours: otHours?.toDouble(),
         );
       } else {
+        final category = (item['category'] ?? 'Labour').toString();
+        final storedKind = (item['kind'] ?? '').toString().trim();
+        final kind = storedKind.isNotEmpty
+            ? storedKind
+            : (category.toLowerCase().contains('staff') ? 'staff' : 'labour');
         result = await _repo.createSiteWorker(siteId, {
           'date': targetDate,
           'headcount': headcount,
-          'role': (item['category'] ?? 'Labour').toString(),
+          'role': category,
+          'kind': kind,
+          'employer': (item['employer'] ?? 'company').toString(),
+          'contractor': (item['contractor'] ?? '').toString(),
+          'payMode': (item['payMode'] ?? 'daily').toString(),
+          'gender': (item['gender'] ?? '').toString(),
+          if (item['monthlyRate'] != null) 'monthlyRate': item['monthlyRate'],
           'dailyRate': dailyWage,
           'name': (item['remarks'] ?? '').toString(),
           'status': status,
@@ -787,7 +917,8 @@ class ProjectsController extends GetxController {
       return {'success': false, 'message': 'Worker not present'};
     }
     final localStatus = rawStatus == 'half_day' ? 'half' : 'full';
-    final curOt = (double.tryParse((item['overtimeHours'] ?? 0).toString()) ?? 0).round();
+    final curOt =
+        (double.tryParse((item['overtimeHours'] ?? 0).toString()) ?? 0).round();
     final nextOt = (curOt + delta).clamp(0, 12);
     return markLabourAttendance(
       siteId: siteId,
@@ -811,15 +942,30 @@ class ProjectsController extends GetxController {
     try {
       for (final item in items) {
         final rawDate = (item['date'] ?? '').toString();
-        final itemDate = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+        final itemDate = rawDate.length >= 10
+            ? rawDate.substring(0, 10)
+            : rawDate;
         final status = (item['status'] ?? '').toString().toLowerCase();
         if (itemDate != targetDate) {
-          final headcount = (num.tryParse((item['headcount'] ?? 1).toString()) ?? 1).toInt();
-          final dailyWage = double.tryParse((item['dailyWage'] ?? 0).toString()) ?? 0;
+          final headcount =
+              (num.tryParse((item['headcount'] ?? 1).toString()) ?? 1).toInt();
+          final dailyWage =
+              double.tryParse((item['dailyWage'] ?? 0).toString()) ?? 0;
+          final category = (item['category'] ?? 'Labour').toString();
+          final storedKind = (item['kind'] ?? '').toString().trim();
+          final kind = storedKind.isNotEmpty
+              ? storedKind
+              : (category.toLowerCase().contains('staff') ? 'staff' : 'labour');
           await _repo.createSiteWorker(siteId, {
             'date': targetDate,
             'headcount': headcount,
-            'role': (item['category'] ?? 'Labour').toString(),
+            'role': category,
+            'kind': kind,
+            'employer': (item['employer'] ?? 'company').toString(),
+            'contractor': (item['contractor'] ?? '').toString(),
+            'payMode': (item['payMode'] ?? 'daily').toString(),
+            'gender': (item['gender'] ?? '').toString(),
+            if (item['monthlyRate'] != null) 'monthlyRate': item['monthlyRate'],
             'dailyRate': dailyWage,
             'name': (item['remarks'] ?? '').toString(),
             'status': 'full',
@@ -836,6 +982,9 @@ class ProjectsController extends GetxController {
         siteId,
         month: targetDate.length >= 7 ? targetDate.substring(0, 7) : null,
       );
+    } catch (e) {
+      debugPrint('Error marking all labour present: $e');
+      await fetchLabourByCategory(siteId);
     } finally {
       attendanceActionBusy.remove(busyKey);
       attendanceActionBusy.refresh();
@@ -961,8 +1110,13 @@ class ProjectsController extends GetxController {
       final list = inventoryBySite[siteId] ?? [];
       final idx = list.indexWhere((e) => e['id'].toString() == entryId);
       if (idx != -1) {
-        final fallback = <String, dynamic>{...list[idx], ...body, 'id': entryId};
-        if (body.containsKey('accountantNote') && body['accountantNote'] == null) {
+        final fallback = <String, dynamic>{
+          ...list[idx],
+          ...body,
+          'id': entryId,
+        };
+        if (body.containsKey('accountantNote') &&
+            body['accountantNote'] == null) {
           fallback.remove('accountantNote');
         }
         list[idx] = _extractItem(result, fallback);
@@ -1016,7 +1170,9 @@ class ProjectsController extends GetxController {
   ) async {
     try {
       final result = await _repo.deleteInventoryEntry(siteId, entryId);
-      inventoryBySite[siteId]?.removeWhere((e) => e['id'].toString() == entryId);
+      inventoryBySite[siteId]?.removeWhere(
+        (e) => e['id'].toString() == entryId,
+      );
       inventoryBySite.refresh();
       stockBySite[siteId] = await _repo.getSiteStock(siteId);
       stockBySite.refresh();
@@ -1090,7 +1246,9 @@ class ProjectsController extends GetxController {
 
   // ===================== FLEET MACHINES & LOGS =====================
 
-  Future<Map<String, dynamic>> addFleetMachine(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> addFleetMachine(
+    Map<String, dynamic> body,
+  ) async {
     try {
       final result = await _repo.createFleetMachine(body);
       fleetMachines.add(_extractItem(result, body));
@@ -1107,9 +1265,15 @@ class ProjectsController extends GetxController {
   ) async {
     try {
       final result = await _repo.updateFleetMachine(machineId, body);
-      final idx = fleetMachines.indexWhere((m) => m['id'].toString() == machineId);
+      final idx = fleetMachines.indexWhere(
+        (m) => m['id'].toString() == machineId,
+      );
       if (idx != -1) {
-        fleetMachines[idx] = _extractItem(result, {...fleetMachines[idx], ...body, 'id': machineId});
+        fleetMachines[idx] = _extractItem(result, {
+          ...fleetMachines[idx],
+          ...body,
+          'id': machineId,
+        });
         fleetMachines.refresh();
       }
       return result;
@@ -1123,7 +1287,9 @@ class ProjectsController extends GetxController {
     String machineId,
     String status,
   ) async {
-    final idx = fleetMachines.indexWhere((m) => m['id'].toString() == machineId);
+    final idx = fleetMachines.indexWhere(
+      (m) => m['id'].toString() == machineId,
+    );
     if (idx != -1) {
       fleetMachines[idx] = {...fleetMachines[idx], 'status': status};
       fleetMachines.refresh();
@@ -1161,7 +1327,10 @@ class ProjectsController extends GetxController {
         final mid = body['machineId'].toString();
         final mIdx = fleetMachines.indexWhere((m) => m['id'].toString() == mid);
         if (mIdx != -1) {
-          fleetMachines[mIdx] = {...fleetMachines[mIdx], 'status': 'maintenance'};
+          fleetMachines[mIdx] = {
+            ...fleetMachines[mIdx],
+            'status': 'maintenance',
+          };
           fleetMachines.refresh();
         }
       }
@@ -1183,7 +1352,8 @@ class ProjectsController extends GetxController {
       final idx = list.indexWhere((l) => l['id'].toString() == logId);
       if (idx != -1) {
         final fallback = <String, dynamic>{...list[idx], ...body, 'id': logId};
-        if (body.containsKey('accountantNote') && body['accountantNote'] == null) {
+        if (body.containsKey('accountantNote') &&
+            body['accountantNote'] == null) {
           fallback.remove('accountantNote');
         }
         list[idx] = _extractItem(result, fallback);
@@ -1252,9 +1422,18 @@ class ProjectsController extends GetxController {
   Future<void> fetchLabourByCategory(String siteId, {String? month}) async {
     try {
       final data = await _repo.getSiteLabourByCategory(siteId);
-      labourByCategoryBySite[siteId] = data;
-      final targetMonth =
-          (month != null && month.isNotEmpty) ? month : AppFormatters.currentMonthIso();
+      // Keep one record per person per day. The API returns newest first, so
+      // older duplicate rows for the same worker/day are ignored.
+      final deduped = <String, Map<String, dynamic>>{};
+      for (final item in data) {
+        final rawDate = (item['date'] ?? '').toString();
+        final date = rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+        deduped.putIfAbsent('${labourItemIdentity(item)}|$date', () => item);
+      }
+      labourByCategoryBySite[siteId] = deduped.values.toList();
+      final targetMonth = (month != null && month.isNotEmpty)
+          ? month
+          : AppFormatters.currentMonthIso();
       await fetchLabourMonthlySalary(siteId, month: targetMonth);
     } catch (e) {
       debugPrint('Error fetching labour by category for $siteId: $e');
@@ -1262,14 +1441,20 @@ class ProjectsController extends GetxController {
   }
 
   Future<void> fetchLabourMonthlySalary(String siteId, {String? month}) async {
-    final targetMonth =
-        (month != null && month.isNotEmpty) ? month : AppFormatters.currentMonthIso();
+    final targetMonth = (month != null && month.isNotEmpty)
+        ? month
+        : AppFormatters.currentMonthIso();
     try {
-      final data = await _repo.getLabourMonthlySalary(siteId, month: targetMonth);
+      final data = await _repo.getLabourMonthlySalary(
+        siteId,
+        month: targetMonth,
+      );
       labourSalaryBySite['$siteId|$targetMonth'] = data;
       labourSalaryBySite.refresh();
     } catch (e) {
-      debugPrint('Error fetching labour monthly salary for $siteId ($targetMonth): $e');
+      debugPrint(
+        'Error fetching labour monthly salary for $siteId ($targetMonth): $e',
+      );
     }
   }
 
@@ -1334,7 +1519,9 @@ class ProjectsController extends GetxController {
   ) async {
     try {
       final result = await _repo.deleteSiteDocument(siteId, docId);
-      siteDocumentsBySite[siteId]?.removeWhere((d) => d['id'].toString() == docId);
+      siteDocumentsBySite[siteId]?.removeWhere(
+        (d) => d['id'].toString() == docId,
+      );
       siteDocumentsBySite.refresh();
       return result;
     } catch (e) {
@@ -1345,7 +1532,9 @@ class ProjectsController extends GetxController {
 
   // ===================== CASHBOOK, PARTIES & CLOSED MONTHS =====================
 
-  Future<Map<String, dynamic>> createCashEntry(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createCashEntry(
+    Map<String, dynamic> body,
+  ) async {
     try {
       final result = await _repo.createCashEntry(body);
       cashEntries.insert(0, _extractItem(result, body));
@@ -1364,13 +1553,21 @@ class ProjectsController extends GetxController {
       final result = await _repo.updateCashEntry(id, body);
       final idx = cashEntries.indexWhere((e) => e['id'].toString() == id);
       if (idx != -1) {
-        final fallback = <String, dynamic>{...cashEntries[idx], ...body, 'id': id};
-        if (body.containsKey('accountantNote') && body['accountantNote'] == null) {
+        final fallback = <String, dynamic>{
+          ...cashEntries[idx],
+          ...body,
+          'id': id,
+        };
+        if (body.containsKey('accountantNote') &&
+            body['accountantNote'] == null) {
           fallback.remove('accountantNote');
         }
         cashEntries[idx] = _extractItem(result, fallback);
       }
-      _repo.getCashEdits().then((edits) => cashEdits.assignAll(edits)).catchError((_) {});
+      _repo
+          .getCashEdits()
+          .then((edits) => cashEdits.assignAll(edits))
+          .catchError((_) {});
       return result;
     } catch (e) {
       debugPrint('Error updating cash entry: $e');
@@ -1407,7 +1604,9 @@ class ProjectsController extends GetxController {
     try {
       final result = await _repo.createParty(body);
       final created = _extractItem(result, body);
-      final exists = parties.any((p) => p['id'].toString() == created['id'].toString());
+      final exists = parties.any(
+        (p) => p['id'].toString() == created['id'].toString(),
+      );
       if (!exists) {
         parties.add(created);
       }
@@ -1426,7 +1625,11 @@ class ProjectsController extends GetxController {
       final result = await _repo.updateParty(id, body);
       final idx = parties.indexWhere((p) => p['id'].toString() == id);
       if (idx != -1) {
-        parties[idx] = _extractItem(result, {...parties[idx], ...body, 'id': id});
+        parties[idx] = _extractItem(result, {
+          ...parties[idx],
+          ...body,
+          'id': id,
+        });
         parties.refresh();
       }
       return result;

@@ -17,35 +17,35 @@ class StatusPill extends StatelessWidget {
   factory StatusPill.tone(String label, String tone) {
     return switch (tone) {
       'green' => StatusPill(
-          label: label,
-          background: AppColors.successSoft,
-          foreground: AppColors.success,
-        ),
+        label: label,
+        background: AppColors.successSoft,
+        foreground: AppColors.success,
+      ),
       'amber' => StatusPill(
-          label: label,
-          background: AppColors.warningSoft,
-          foreground: AppColors.warning,
-        ),
+        label: label,
+        background: AppColors.warningSoft,
+        foreground: AppColors.warning,
+      ),
       'red' => StatusPill(
-          label: label,
-          background: AppColors.errorSoft,
-          foreground: AppColors.error,
-        ),
+        label: label,
+        background: AppColors.errorSoft,
+        foreground: AppColors.error,
+      ),
       'blue' => StatusPill(
-          label: label,
-          background: AppColors.infoSoft,
-          foreground: AppColors.info,
-        ),
+        label: label,
+        background: AppColors.infoSoft,
+        foreground: AppColors.info,
+      ),
       'primary' => StatusPill(
-          label: label,
-          background: AppColors.primarySoft,
-          foreground: AppColors.primaryDark,
-        ),
+        label: label,
+        background: AppColors.primarySoft,
+        foreground: AppColors.primaryDark,
+      ),
       _ => StatusPill(
-          label: label,
-          background: const Color(0xFFF3F4F6),
-          foreground: AppColors.textSecondary,
-        ),
+        label: label,
+        background: const Color(0xFFF3F4F6),
+        foreground: AppColors.textSecondary,
+      ),
     };
   }
 
@@ -90,9 +90,7 @@ class SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: padding,
       decoration: BoxDecoration(
-        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
         boxShadow: [
@@ -103,44 +101,54 @@ class SectionCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      // Material provides the surface for ListTile / InkWell splashes and
+      // stops ListTile from being hidden behind the decorated Container.
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: padding,
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title.toUpperCase(),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    if (hint != null && hint!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        hint!,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.textMuted,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title.toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: AppColors.textMuted,
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
-                ),
+                        if (hint != null && hint!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            hint!,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) trailing!,
+                ],
               ),
-              if (trailing != null) trailing!,
+              const SizedBox(height: 10),
+              child,
             ],
           ),
-          const SizedBox(height: 10),
-          child,
-        ],
+        ),
       ),
     );
   }
@@ -185,7 +193,7 @@ class SegmentedBar<T> extends StatelessWidget {
                             color: Colors.black.withValues(alpha: 0.06),
                             blurRadius: 4,
                             offset: const Offset(0, 1),
-                          )
+                          ),
                         ]
                       : null,
                 ),
@@ -253,15 +261,9 @@ class PortalEmptyState extends StatelessWidget {
           Text(
             subtitle,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textMuted,
-            ),
+            style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
           ),
-          if (action != null) ...[
-            const SizedBox(height: 12),
-            action!,
-          ],
+          if (action != null) ...[const SizedBox(height: 12), action!],
         ],
       ),
     );

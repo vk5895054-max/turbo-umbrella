@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/session/role_access.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
 import '../projects/projects_controller.dart';
@@ -156,6 +157,7 @@ class SettingsView extends StatelessWidget {
         ? Get.find<SettingsController>()
         : Get.put(SettingsController());
     final projCtrl = Get.find<ProjectsController>();
+    final roleAccess = Get.find<RoleAccess>();
 
     return Obx(() {
       final p = ctrl.profile;
@@ -165,6 +167,8 @@ class SettingsView extends StatelessWidget {
       final email = (p['email'] ?? 'alex@buildhire.in').toString();
       final phone = (p['phone'] ?? '+91 98200 11223').toString();
       final primarySite = projCtrl.sites.firstWhereOrNull((st) => st['id'] == p['siteId']);
+      final userRole = roleAccess.role.value;
+      final roleLabel = roleAccess.label;
 
       return Scaffold(
         backgroundColor: AppColors.background,
@@ -205,7 +209,7 @@ class SettingsView extends StatelessWidget {
                           children: [
                             Text(name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
                             const SizedBox(height: 2),
-                            StatusPill.tone('Full admin', 'gray'),
+                            StatusPill.tone(roleLabel, 'gray'),
                             const SizedBox(height: 2),
                             Text(company, style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
                           ],
@@ -312,7 +316,10 @@ class SettingsView extends StatelessWidget {
             ),
 
             // Roles & Team (backend powered: create teammate logins by role)
-            const CompanyTeamSection(),
+            // Hidden for restricted roles (project_manager, hr_recruiter, accountant)
+            Obx(() => roleAccess.isRestricted
+                ? const SizedBox.shrink()
+                : const CompanyTeamSection()),
 
             // Notifications
             SectionCard(

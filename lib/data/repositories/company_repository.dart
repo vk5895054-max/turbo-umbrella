@@ -2,7 +2,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../core/api/api_client.dart';
 
 class CompanyRepository {
-  CompanyRepository({ApiClient? client}) : _client = client ?? ApiClient.instance;
+  CompanyRepository({ApiClient? client})
+    : _client = client ?? ApiClient.instance;
   final ApiClient _client;
   static const _storage = FlutterSecureStorage();
 
@@ -42,11 +43,14 @@ class CompanyRepository {
     required String phone,
     String? name,
   }) async {
-    final r = await _client.dio.post('/auth/signup/company/send-otp', data: {
-      'phone': phone,
-      'role': 'company',
-      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
-    });
+    final r = await _client.dio.post(
+      '/auth/signup/company/send-otp',
+      data: {
+        'phone': phone,
+        'role': 'company',
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+    );
     return _unwrapMap(r.data);
   }
 
@@ -54,10 +58,10 @@ class CompanyRepository {
     required String phone,
     required String otp,
   }) async {
-    final r = await _client.dio.post('/auth/signup/company/verify-otp', data: {
-      'phone': phone,
-      'otp': otp,
-    });
+    final r = await _client.dio.post(
+      '/auth/signup/company/verify-otp',
+      data: {'phone': phone, 'otp': otp},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -66,9 +70,10 @@ class CompanyRepository {
   Future<Map<String, dynamic>> sendCompanyLoginOtp({
     required String phone,
   }) async {
-    final r = await _client.dio.post('/auth/login/company/send-otp', data: {
-      'phone': phone,
-    });
+    final r = await _client.dio.post(
+      '/auth/login/company/send-otp',
+      data: {'phone': phone},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -76,10 +81,10 @@ class CompanyRepository {
     required String phone,
     required String otp,
   }) async {
-    final r = await _client.dio.post('/auth/login/company/verify-otp', data: {
-      'phone': phone,
-      'otp': otp,
-    });
+    final r = await _client.dio.post(
+      '/auth/login/company/verify-otp',
+      data: {'phone': phone, 'otp': otp},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -87,10 +92,10 @@ class CompanyRepository {
     required String phone,
     String purpose = 'login',
   }) async {
-    final r = await _client.dio.post('/auth/company/resend-otp', data: {
-      'phone': phone,
-      'purpose': purpose,
-    });
+    final r = await _client.dio.post(
+      '/auth/company/resend-otp',
+      data: {'phone': phone, 'purpose': purpose},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -101,11 +106,14 @@ class CompanyRepository {
     required String password,
     String? role,
   }) async {
-    final r = await _client.dio.post('/auth/login/company/password', data: {
-      'phone': phone,
-      'password': password,
-      if (role != null && role.isNotEmpty) 'role': role,
-    });
+    final r = await _client.dio.post(
+      '/auth/login/company/password',
+      data: {
+        'phone': phone,
+        'password': password,
+        if (role != null && role.isNotEmpty) 'role': role,
+      },
+    );
     return _unwrapMap(r.data);
   }
 
@@ -131,6 +139,13 @@ class CompanyRepository {
     return _unwrapMap(r.data);
   }
 
+  /// GET /company/team/project-managers — every project manager of the company
+  /// with the projects (whole-project) and sites they are assigned/managing.
+  Future<Map<String, dynamic>> getProjectManagerAssignments() async {
+    final r = await _client.dio.get('/company/team/project-managers');
+    return _unwrapMap(r.data);
+  }
+
   /// POST /company/team/invite — create a teammate login (phone + password)
   /// with an assigned role. When [password] is provided the backend creates
   /// the account and active membership immediately.
@@ -142,15 +157,18 @@ class CompanyRepository {
     String? email,
     List<String>? assignedSiteIds,
   }) async {
-    final r = await _client.dio.post('/company/team/invite', data: {
-      'fullName': fullName,
-      'phone': phone,
-      'password': password,
-      'memberRole': memberRole,
-      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
-      if (assignedSiteIds != null && assignedSiteIds.isNotEmpty)
-        'assignedSiteIds': assignedSiteIds,
-    });
+    final r = await _client.dio.post(
+      '/company/team/invite',
+      data: {
+        'fullName': fullName,
+        'phone': phone,
+        'password': password,
+        'memberRole': memberRole,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        if (assignedSiteIds != null && assignedSiteIds.isNotEmpty)
+          'assignedSiteIds': assignedSiteIds,
+      },
+    );
     return _unwrapMap(r.data);
   }
 
@@ -161,11 +179,14 @@ class CompanyRepository {
     String? status,
     List<String>? assignedSiteIds,
   }) async {
-    final r = await _client.dio.patch('/company/team/$memberId', data: {
-      'memberRole': ?memberRole,
-      'status': ?status,
-      'assignedSiteIds': ?assignedSiteIds,
-    });
+    final r = await _client.dio.patch(
+      '/company/team/$memberId',
+      data: {
+        'memberRole': ?memberRole,
+        'status': ?status,
+        'assignedSiteIds': ?assignedSiteIds,
+      },
+    );
     return _unwrapMap(r.data);
   }
 
@@ -179,6 +200,8 @@ class CompanyRepository {
     try {
       await _client.dio.post('/auth/logout', data: {});
     } catch (_) {}
+    await _storage.delete(key: 'teamRole');
+    await _storage.delete(key: 'userName');
   }
 
   Future<void> persistSession({
@@ -208,6 +231,24 @@ class CompanyRepository {
       key: 'profileCompleted',
       value: profileComplete ? 'true' : 'false',
     );
+
+    // Save teamRole for role-based tab access
+    final teamRole =
+        user?['teamRole']?.toString() ?? user?['memberRole']?.toString();
+    if (teamRole != null && teamRole.isNotEmpty) {
+      await _storage.write(key: 'teamRole', value: teamRole);
+    } else {
+      // Clear any previous member's role (e.g. owner signs in after a PM).
+      await _storage.delete(key: 'teamRole');
+    }
+
+    // Save the signed-in member's name for the app-bar "Name + role chip".
+    final memberName = (user?['fullName'] ?? user?['name'])?.toString().trim();
+    if (memberName != null && memberName.isNotEmpty) {
+      await _storage.write(key: 'userName', value: memberName);
+    } else {
+      await _storage.delete(key: 'userName');
+    }
   }
 
   // ===================== COMPANY PROFILE =====================
@@ -217,7 +258,9 @@ class CompanyRepository {
     return _unwrapList(r.data);
   }
 
-  Future<Map<String, dynamic>> createCompanyProfile(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> createCompanyProfile(
+    Map<String, dynamic> body,
+  ) async {
     final r = await _client.dio.post('/companies', data: body);
     await _storage.write(key: 'profileCompleted', value: 'true');
     return _unwrapMap(r.data);
@@ -239,7 +282,8 @@ class CompanyRepository {
       '/tenders/mine',
       queryParameters: {
         'limit': 50,
-        if (status != null && status.isNotEmpty && status != 'all') 'status': status,
+        if (status != null && status.isNotEmpty && status != 'all')
+          'status': status,
       },
     );
     return _unwrapList(r.data);
@@ -277,7 +321,8 @@ class CompanyRepository {
     final r = await _client.dio.get(
       '/tenders/$tenderId/applications',
       queryParameters: {
-        if (status != null && status.isNotEmpty && status != 'all') 'status': status,
+        if (status != null && status.isNotEmpty && status != 'all')
+          'status': status,
       },
     );
     return _unwrapList(r.data);
@@ -312,7 +357,10 @@ class CompanyRepository {
 
   // ===================== HOME COMMUNITY FEED POSTS =====================
 
-  Future<List<Map<String, dynamic>>> getFeedPosts({int page = 1, int limit = 30}) async {
+  Future<List<Map<String, dynamic>>> getFeedPosts({
+    int page = 1,
+    int limit = 30,
+  }) async {
     final r = await _client.dio.get(
       '/posts',
       queryParameters: {'page': page, 'limit': limit},
@@ -325,7 +373,10 @@ class CompanyRepository {
     return _unwrapMap(r.data);
   }
 
-  Future<Map<String, dynamic>> updateFeedPost(String id, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> updateFeedPost(
+    String id,
+    Map<String, dynamic> body,
+  ) async {
     final r = await _client.dio.patch('/posts/$id', data: body);
     return _unwrapMap(r.data);
   }
@@ -344,8 +395,14 @@ class CompanyRepository {
     return _unwrapList(r.data);
   }
 
-  Future<Map<String, dynamic>> addPostComment(String postId, String text) async {
-    final r = await _client.dio.post('/posts/$postId/comments', data: {'text': text});
+  Future<Map<String, dynamic>> addPostComment(
+    String postId,
+    String text,
+  ) async {
+    final r = await _client.dio.post(
+      '/posts/$postId/comments',
+      data: {'text': text},
+    );
     return _unwrapMap(r.data);
   }
 
@@ -361,7 +418,10 @@ class CompanyRepository {
     return _unwrapList(r.data);
   }
 
-  Future<Map<String, dynamic>> sendMessage(String conversationId, String text) async {
+  Future<Map<String, dynamic>> sendMessage(
+    String conversationId,
+    String text,
+  ) async {
     final r = await _client.dio.post(
       '/conversations/$conversationId/messages',
       data: {'text': text},

@@ -51,6 +51,10 @@ class AuthController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    // Register CompanyRepository with GetX for use in RoleAccess and other controllers
+    if (!Get.isRegistered<CompanyRepository>()) {
+      Get.put(CompanyRepository());
+    }
     loginPhoneCtrl.addListener(() {
       final normalized = normalizePhone(loginPhoneCtrl.text);
       if (normalized != demoAutoLoginPhone) {

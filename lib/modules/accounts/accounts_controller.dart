@@ -8,7 +8,8 @@ class AccountsController extends GetxController {
   ProjectsController get projCtrl => Get.find<ProjectsController>();
 
   final selectedSiteId = 'all'.obs;
-  final selectedTab = 0.obs; // 0: Cashbook, 1: Attendance, 2: Inventory, 3: Fleet
+  final selectedTab =
+      0.obs; // 0: Cashbook, 1: Attendance, 2: Inventory, 3: Fleet
 
   // Cashbook filters
   final cashMonth = 'all'.obs;
@@ -23,6 +24,8 @@ class AccountsController extends GetxController {
   // Attendance wage report filters
   final wagePeriod = 'month'.obs; // day | month | year
   final wageAnchorDate = AppFormatters.todayIso().obs;
+  // Which attendance group is shown: company | subcontractor
+  final attendanceEmployer = 'company'.obs;
 
   // Inventory cost filters
   final invMonth = 'all'.obs;
@@ -70,7 +73,10 @@ class AccountsController extends GetxController {
       final shiftedMonth = AppFormatters.shiftMonth(cur.substring(0, 7), delta);
       wageAnchorDate.value = '$shiftedMonth-01';
       for (final s in activeSites) {
-        projCtrl.fetchLabourMonthlySalary(s['id'].toString(), month: shiftedMonth);
+        projCtrl.fetchLabourMonthlySalary(
+          s['id'].toString(),
+          month: shiftedMonth,
+        );
       }
     } else {
       final y = int.tryParse(cur.substring(0, 4)) ?? DateTime.now().year;
@@ -78,11 +84,27 @@ class AccountsController extends GetxController {
     }
   }
 
-  int _toInt(dynamic v) =>
-      v is num ? v.round() : (double.tryParse((v ?? '0').toString()) ?? 0).round();
+  int _toInt(dynamic v) => v is num
+      ? v.round()
+      : (double.tryParse((v ?? '0').toString()) ?? 0).round();
 
-  String _csvRow(List<Object?> cols) =>
-      cols.map((c) => '"${(c ?? '').toString().replaceAll('"', '""')}"').join(',');
+  String _csvRow(List<Object?> cols) => cols
+      .map((c) => '"${(c ?? '').toString().replaceAll('"', '""')}"')
+      .join(',');
+
+  /// Normalises who a worker/labour record belongs to.
+  ///
+  /// Records marked as subcontractor (or carrying a contractor name) must not
+  /// appear under "Company staff & labour".
+  String _employerFor(Map<String, dynamic> item) {
+    final raw = (item['employer'] ?? '').toString().trim().toLowerCase();
+    final contractor = (item['contractor'] ?? '').toString().trim();
+    if (raw == 'company') return 'company';
+    if (raw.contains('sub') || raw == 'contractor' || contractor.isNotEmpty) {
+      return 'subcontractor';
+    }
+    return 'company';
+  }
 
   List<Map<String, dynamic>> buildAttendanceReportRows({
     required List<Map<String, dynamic>> sites,
@@ -92,7 +114,9 @@ class AccountsController extends GetxController {
     final rows = <Map<String, dynamic>>[];
     final attMap = projCtrl.attendanceBySite;
     final isSingleDay = startDate == endDate;
-    final monthKey = startDate.length >= 7 ? startDate.substring(0, 7) : AppFormatters.currentMonthIso();
+    final monthKey = startDate.length >= 7
+        ? startDate.substring(0, 7)
+        : AppFormatters.currentMonthIso();
 
     for (final s in sites) {
       final sid = s['id'].toString();
@@ -111,8 +135,10 @@ class AccountsController extends GetxController {
         var dayStatus = 'unmarked';
 
         siteAtt.forEach((date, dayEntries) {
-          if (date.compareTo(startDate) < 0 || date.compareTo(endDate) > 0) return;
-          final rec = dayEntries[wid] ?? (uid.isNotEmpty ? dayEntries[uid] : null);
+          if (date.compareTo(startDate) < 0 || date.compareTo(endDate) > 0)
+            return;
+          final rec =
+              dayEntries[wid] ?? (uid.isNotEmpty ? dayEntries[uid] : null);
           if (rec == null) return;
           final st = (rec['status'] ?? 'full').toString();
           if (isSingleDay && date == startDate) dayStatus = st;
@@ -136,20 +162,23 @@ class AccountsController extends GetxController {
         );
         final earned = _toInt(sum['earned']);
         final taken = pays
-            .where((p) =>
-                p['workerId']?.toString() == wid &&
-                (p['date'] ?? '').toString().compareTo(startDate) >= 0 &&
-                (p['date'] ?? '').toString().compareTo(endDate) <= 0)
+            .where(
+              (p) =>
+                  p['workerId']?.toString() == wid &&
+                  (p['date'] ?? '').toString().compareTo(startDate) >= 0 &&
+                  (p['date'] ?? '').toString().compareTo(endDate) <= 0,
+            )
             .fold<int>(0, (acc, p) => acc + _toInt(p['amount']));
 
         rows.add({
           'siteId': sid,
           'siteName': siteName,
-          'employer': (w['employer'] ?? 'company').toString(),
+          'employer': _employerFor(w),
           'contractor': (w['contractor'] ?? '').toString(),
           'kind': (w['kind'] ?? 'labour').toString(),
           'name': (w['name'] ?? 'Worker').toString(),
-          'role': (w['role'] ?? (w['kind'] == 'staff' ? 'Staff' : 'Labour')).toString(),
+          'role': (w['role'] ?? (w['kind'] == 'staff' ? 'Staff' : 'Labour'))
+              .toString(),
           'dailyRate': _toInt(w['dailyRate']),
           'present': present,
           'half': half,
@@ -173,12 +202,15 @@ class AccountsController extends GetxController {
         grouped[identity] = {
           'siteId': sid,
           'siteName': siteName,
-          'employer': 'company',
-          'contractor': '',
+          'employer': _employerFor(template),
+          'contractor': (template['contractor'] ?? '').toString(),
           'kind': isStaff ? 'staff' : 'labour',
           'name': AttendanceHelpers.labourDisplayName(template),
-          'role': (template['category'] ?? (isStaff ? 'Staff' : 'Labour')).toString(),
-          'dailyRate': AttendanceHelpers.parseNum(template['dailyWage']).round(),
+          'role': (template['category'] ?? (isStaff ? 'Staff' : 'Labour'))
+              .toString(),
+          'dailyRate': AttendanceHelpers.parseNum(
+            template['dailyWage'],
+          ).round(),
           'present': 0,
           'half': 0,
           'absent': 0,
@@ -201,11 +233,12 @@ class AccountsController extends GetxController {
           () => {
             'siteId': sid,
             'siteName': siteName,
-            'employer': 'company',
-            'contractor': '',
+            'employer': _employerFor(item),
+            'contractor': (item['contractor'] ?? '').toString(),
             'kind': isStaff ? 'staff' : 'labour',
             'name': AttendanceHelpers.labourDisplayName(item),
-            'role': (item['category'] ?? (isStaff ? 'Staff' : 'Labour')).toString(),
+            'role': (item['category'] ?? (isStaff ? 'Staff' : 'Labour'))
+                .toString(),
             'dailyRate': AttendanceHelpers.parseNum(item['dailyWage']).round(),
             'present': 0,
             'half': 0,
@@ -220,7 +253,8 @@ class AccountsController extends GetxController {
         );
         final hc = AttendanceHelpers.parseNum(item['headcount'], 1).round();
         final headcount = hc <= 0 ? 1 : hc;
-        final st = AttendanceHelpers.localStatusFromLabourItem(
+        final st =
+            AttendanceHelpers.localStatusFromLabourItem(
               item,
               selectedDate: d,
               requireDateMatch: false,
@@ -235,18 +269,24 @@ class AccountsController extends GetxController {
           } else {
             g['present'] = (g['present'] as int) + headcount;
           }
-          g['otHours'] = (g['otHours'] as double) + AttendanceHelpers.parseNum(item['overtimeHours']);
-          g['earned'] = (g['earned'] as int) + AttendanceHelpers.labourItemCost(item).round();
+          g['otHours'] =
+              (g['otHours'] as double) +
+              AttendanceHelpers.parseNum(item['overtimeHours']);
+          g['earned'] =
+              (g['earned'] as int) +
+              AttendanceHelpers.labourItemCost(item).round();
         }
       }
 
       for (final g in grouped.values) {
         final template = g.remove('_template') as Map<String, dynamic>?;
         var taken = 0;
-        if (template != null && startDate.substring(0, 7) == endDate.substring(0, 7)) {
+        if (template != null &&
+            startDate.substring(0, 7) == endDate.substring(0, 7)) {
           final sal = projCtrl.labourSalaryForItem(sid, monthKey, template);
           if (sal != null) {
-            taken = AttendanceHelpers.parseNum(sal['taken']).round() +
+            taken =
+                AttendanceHelpers.parseNum(sal['taken']).round() +
                 AttendanceHelpers.parseNum(sal['finalPaid']).round();
           }
         }
@@ -269,11 +309,24 @@ class AccountsController extends GetxController {
     final totalPresent = rows.fold<int>(0, (s, r) => s + _toInt(r['present']));
     final totalHalf = rows.fold<int>(0, (s, r) => s + _toInt(r['half']));
     final totalAbsent = rows.fold<int>(0, (s, r) => s + _toInt(r['absent']));
-    final totalOt = rows.fold<double>(0, (s, r) => s + AttendanceHelpers.parseNum(r['otHours']));
+    final totalOt = rows.fold<double>(
+      0,
+      (s, r) => s + AttendanceHelpers.parseNum(r['otHours']),
+    );
 
     final lines = <String>[
       _csvRow(['Attendance & Wage Report', periodLabel]),
-      _csvRow(['Summary', 'Workers: ${rows.length}', 'P: $totalPresent', 'H: $totalHalf', 'A: $totalAbsent', 'OT: ${totalOt.toStringAsFixed(1)}h', 'Earned: $totalEarned', 'Taken: $totalTaken', 'Due: $totalDue']),
+      _csvRow([
+        'Summary',
+        'Workers: ${rows.length}',
+        'P: $totalPresent',
+        'H: $totalHalf',
+        'A: $totalAbsent',
+        'OT: ${totalOt.toStringAsFixed(1)}h',
+        'Earned: $totalEarned',
+        'Taken: $totalTaken',
+        'Due: $totalDue',
+      ]),
       '',
       _csvRow([
         'Site',
@@ -293,22 +346,26 @@ class AccountsController extends GetxController {
       ]),
     ];
     for (final r in rows) {
-      lines.add(_csvRow([
-        r['siteName'],
-        r['employer'] == 'company' ? 'Company' : (r['contractor'] ?? 'Sub-contractor'),
-        r['kind'],
-        r['name'],
-        r['role'],
-        r['dailyRate'],
-        r['present'],
-        r['half'],
-        r['absent'],
-        r['otHours'],
-        r['earned'],
-        r['taken'],
-        r['due'],
-        r['dayStatus'],
-      ]));
+      lines.add(
+        _csvRow([
+          r['siteName'],
+          r['employer'] == 'company'
+              ? 'Company'
+              : (r['contractor'] ?? 'Sub-contractor'),
+          r['kind'],
+          r['name'],
+          r['role'],
+          r['dailyRate'],
+          r['present'],
+          r['half'],
+          r['absent'],
+          r['otHours'],
+          r['earned'],
+          r['taken'],
+          r['due'],
+          r['dayStatus'],
+        ]),
+      );
     }
     return lines.join('\n');
   }
@@ -325,13 +382,22 @@ class AccountsController extends GetxController {
     final totalP = rows.fold<int>(0, (s, r) => s + _toInt(r['present']));
     final totalH = rows.fold<int>(0, (s, r) => s + _toInt(r['half']));
     final totalA = rows.fold<int>(0, (s, r) => s + _toInt(r['absent']));
-    final totalOt = rows.fold<double>(0, (s, r) => s + AttendanceHelpers.parseNum(r['otHours']));
+    final totalOt = rows.fold<double>(
+      0,
+      (s, r) => s + AttendanceHelpers.parseNum(r['otHours']),
+    );
 
     final buf = StringBuffer()
       ..writeln('ATTENDANCE & WAGES SUMMARY · $periodLabel')
-      ..writeln('People: ${rows.length} (Company: ${companyRows.length}, Subcontractor: ${subRows.length})')
-      ..writeln('Attendance: $totalP Full · $totalH Half · $totalA Absent · ${totalOt.toStringAsFixed(1)}h OT')
-      ..writeln('Wages: ${AppFormatters.inr(totalEarned)} Earned · ${AppFormatters.inr(totalTaken)} Taken · ${AppFormatters.inr(totalDue)} Due')
+      ..writeln(
+        'People: ${rows.length} (Company: ${companyRows.length}, Subcontractor: ${subRows.length})',
+      )
+      ..writeln(
+        'Attendance: $totalP Full · $totalH Half · $totalA Absent · ${totalOt.toStringAsFixed(1)}h OT',
+      )
+      ..writeln(
+        'Wages: ${AppFormatters.inr(totalEarned)} Earned · ${AppFormatters.inr(totalTaken)} Taken · ${AppFormatters.inr(totalDue)} Due',
+      )
       ..writeln('');
     for (final r in rows.take(25)) {
       buf.writeln(
@@ -354,35 +420,59 @@ class AccountsController extends GetxController {
     int? periodOut,
   }) {
     final partiesMap = {
-      for (final p in projCtrl.parties) p['id'].toString(): p['name'].toString()
+      for (final p in projCtrl.parties)
+        p['id'].toString(): p['name'].toString(),
     };
     final siteMap = {
-      for (final s in projCtrl.sites) s['id'].toString(): s['name'].toString()
+      for (final s in projCtrl.sites) s['id'].toString(): s['name'].toString(),
     };
     final lines = <String>[
       if (periodLabel != null) _csvRow(['Cashbook Report', periodLabel]),
-      if (cashInHand != null && bankNet != null && periodIn != null && periodOut != null)
-        _csvRow(['Summary', 'Cash in hand: $cashInHand', 'Bank/UPI: $bankNet', 'In: $periodIn', 'Out: $periodOut', 'Net: ${periodIn - periodOut}']),
+      if (cashInHand != null &&
+          bankNet != null &&
+          periodIn != null &&
+          periodOut != null)
+        _csvRow([
+          'Summary',
+          'Cash in hand: $cashInHand',
+          'Bank/UPI: $bankNet',
+          'In: $periodIn',
+          'Out: $periodOut',
+          'Net: ${periodIn - periodOut}',
+        ]),
       if (periodLabel != null) '',
-      _csvRow(['Site', 'Date', 'Type', 'Category', 'Party', 'Method', 'Amount (INR)', 'Note', 'Review']),
+      _csvRow([
+        'Site',
+        'Date',
+        'Type',
+        'Category',
+        'Party',
+        'Method',
+        'Amount (INR)',
+        'Note',
+        'Review',
+      ]),
     ];
     for (final e in entries) {
-      final party = partiesMap[e['partyId']?.toString() ?? ''] ??
+      final party =
+          partiesMap[e['partyId']?.toString() ?? ''] ??
           ((e['partyName'] ?? '').toString().trim().isNotEmpty
               ? e['partyName'].toString()
               : 'No party');
       final siteName = siteMap[e['siteId']?.toString() ?? ''] ?? 'Site';
-      lines.add(_csvRow([
-        siteName,
-        e['date'] ?? '',
-        e['kind'] ?? '',
-        e['category'] ?? '',
-        party,
-        e['method'] ?? '',
-        _toInt(e['amount']),
-        e['note'] ?? '',
-        e['review'] ?? 'checked',
-      ]));
+      lines.add(
+        _csvRow([
+          siteName,
+          e['date'] ?? '',
+          e['kind'] ?? '',
+          e['category'] ?? '',
+          party,
+          e['method'] ?? '',
+          _toInt(e['amount']),
+          e['note'] ?? '',
+          e['review'] ?? 'checked',
+        ]),
+      );
     }
     return lines.join('\n');
   }
@@ -396,19 +486,33 @@ class AccountsController extends GetxController {
     required int periodOut,
   }) {
     final partiesMap = {
-      for (final p in projCtrl.parties) p['id'].toString(): p['name'].toString()
+      for (final p in projCtrl.parties)
+        p['id'].toString(): p['name'].toString(),
     };
     final buf = StringBuffer()
       ..writeln('CASHBOOK SUMMARY · $periodLabel')
-      ..writeln('Cash in hand: ${AppFormatters.inr(cashInHand)} · Bank & UPI: ${AppFormatters.inr(bankNet)}')
-      ..writeln('In: ${AppFormatters.inr(periodIn)} · Out: ${AppFormatters.inr(periodOut)} · Net: ${AppFormatters.inr(periodIn - periodOut)}')
+      ..writeln(
+        'Cash in hand: ${AppFormatters.inr(cashInHand)} · Bank & UPI: ${AppFormatters.inr(bankNet)}',
+      )
+      ..writeln(
+        'In: ${AppFormatters.inr(periodIn)} · Out: ${AppFormatters.inr(periodOut)} · Net: ${AppFormatters.inr(periodIn - periodOut)}',
+      )
       ..writeln('Entries: ${entries.length}')
       ..writeln('');
     for (final e in entries.take(20)) {
-      final party = partiesMap[e['partyId']?.toString() ?? ''] ??
-          ((e['partyName'] ?? '').toString().trim().isNotEmpty ? e['partyName'].toString() : 'No party');
-      final sign = e['kind'] == 'income' ? '+' : e['kind'] == 'expense' ? '-' : '';
-      buf.writeln('• ${e['date']} · ${e['category']} ($party · ${e['method']}): $sign${AppFormatters.inr(_toInt(e['amount']))}');
+      final party =
+          partiesMap[e['partyId']?.toString() ?? ''] ??
+          ((e['partyName'] ?? '').toString().trim().isNotEmpty
+              ? e['partyName'].toString()
+              : 'No party');
+      final sign = e['kind'] == 'income'
+          ? '+'
+          : e['kind'] == 'expense'
+          ? '-'
+          : '';
+      buf.writeln(
+        '• ${e['date']} · ${e['category']} ($party · ${e['method']}): $sign${AppFormatters.inr(_toInt(e['amount']))}',
+      );
     }
     if (entries.length > 20) {
       buf.writeln('...and ${entries.length - 20} more entries');
@@ -416,9 +520,23 @@ class AccountsController extends GetxController {
     return buf.toString().trim();
   }
 
-  String buildInventoryBillsCsv(List<(Map<String, dynamic>, Map<String, dynamic>)> bills) {
+  String buildInventoryBillsCsv(
+    List<(Map<String, dynamic>, Map<String, dynamic>)> bills,
+  ) {
     final lines = <String>[
-      _csvRow(['Site', 'Date', 'Item', 'Supplier/Party', 'Qty', 'Unit', 'Base Amount', 'GST %', 'Transport', 'Total (INR)', 'Status']),
+      _csvRow([
+        'Site',
+        'Date',
+        'Item',
+        'Supplier/Party',
+        'Qty',
+        'Unit',
+        'Base Amount',
+        'GST %',
+        'Transport',
+        'Total (INR)',
+        'Status',
+      ]),
     ];
     for (final r in bills) {
       final siteName = (r.$1['name'] ?? 'Site').toString();
@@ -426,20 +544,26 @@ class AccountsController extends GetxController {
       final amt = _toInt(e['amount']);
       final gst = _toInt(e['gstRate']);
       final transp = _toInt(e['transport']);
-      final total = AppFormatters.calcBillTotal(amount: amt, gstRate: gst, transport: transp);
-      lines.add(_csvRow([
-        siteName,
-        e['date'] ?? '',
-        e['itemName'] ?? '',
-        e['partyName'] ?? '',
-        e['qty'] ?? 0,
-        e['unit'] ?? '',
-        amt,
-        gst,
-        transp,
-        total,
-        e['billPaid'] == true ? 'Paid' : 'Pending',
-      ]));
+      final total = AppFormatters.calcBillTotal(
+        amount: amt,
+        gstRate: gst,
+        transport: transp,
+      );
+      lines.add(
+        _csvRow([
+          siteName,
+          e['date'] ?? '',
+          e['itemName'] ?? '',
+          e['partyName'] ?? '',
+          e['qty'] ?? 0,
+          e['unit'] ?? '',
+          amt,
+          gst,
+          transp,
+          total,
+          e['billPaid'] == true ? 'Paid' : 'Pending',
+        ]),
+      );
     }
     return lines.join('\n');
   }

@@ -6,16 +6,226 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/portal_widgets.dart';
 import '../chat/chat_controller.dart';
 import '../chat/company_chat_detail_view.dart';
-import '../tenders/company_work_card.dart';
-import '../tenders/create_edit_tender_sheet.dart';
-import '../tenders/tender_applications_view.dart';
+import '../projects/projects_controller.dart';
 import '../tenders/tender_controller.dart';
 import 'applicant_management_view.dart';
 import 'hiring_controller.dart';
 import 'post_job_view.dart';
 
-class HiringView extends StatelessWidget {
-  const HiringView({super.key});
+/// Searchable bottom-sheet list used to pick a trade.
+/// Typing something that is not in the list offers an
+/// "Add “…” as custom trade" row. Pops with the chosen trade.
+class _TradePickerSheet extends StatefulWidget {
+  const _TradePickerSheet({
+    required this.options,
+    required this.selected,
+    this.title = 'Select primary trade',
+  });
+
+  final List<String> options;
+  final String selected;
+  final String title;
+
+  @override
+  State<_TradePickerSheet> createState() => _TradePickerSheetState();
+}
+
+class _TradePickerSheetState extends State<_TradePickerSheet> {
+  final _searchCtrl = TextEditingController();
+  String _q = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final height = (media.size.height - media.viewInsets.bottom) * 0.8;
+    final q = _q.trim();
+    final qLower = q.toLowerCase();
+    final filtered = widget.options
+        .where((t) => qLower.isEmpty || t.toLowerCase().contains(qLower))
+        .toList();
+    final exact = widget.options.any((t) => t.toLowerCase() == qLower);
+    final canAddCustom = q.isNotEmpty && !exact;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.only(top: 10, bottom: 6),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.dark,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: TextField(
+                controller: _searchCtrl,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                onChanged: (v) => setState(() => _q = v),
+                onSubmitted: (v) {
+                  final t = v.trim();
+                  if (t.isEmpty) return;
+                  // Enter picks the best match or adds the custom value.
+                  Navigator.pop(
+                    context,
+                    filtered.isNotEmpty && !canAddCustom ? filtered.first : t,
+                  );
+                },
+                decoration: InputDecoration(
+                  hintText: 'Search or type a custom trade',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: q.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _q = '');
+                          },
+                        ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                children: [
+                  if (canAddCustom)
+                    ListTile(
+                      leading: const Icon(
+                        Icons.add_circle_outline_rounded,
+                        color: AppColors.primary,
+                      ),
+                      title: Text(
+                        'Add “$q” as custom trade',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(context, q),
+                    ),
+                  if (filtered.isEmpty && !canAddCustom)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Text(
+                          'No trades found',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ...filtered.map((t) {
+                    final isSel =
+                        t.toLowerCase() == widget.selected.toLowerCase();
+                    return ListTile(
+                      dense: true,
+                      title: Text(
+                        t,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: isSel ? FontWeight.w800 : FontWeight.w500,
+                          color: AppColors.dark,
+                        ),
+                      ),
+                      trailing: isSel
+                          ? const Icon(
+                              Icons.check_circle_rounded,
+                              color: AppColors.primary,
+                              size: 20,
+                            )
+                          : null,
+                      onTap: () => Navigator.pop(context, t),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HiringView extends StatefulWidget {
+  /// When set (0 = Jobs, 1 = Subcontract, 2 = Chats), the view is locked to
+  /// that section and the top segmented switcher is hidden. Used for role
+  /// bottom-navigation tabs (for example HR's Job Seeker, Subcontractor and
+  /// Chats tabs).
+  final int? lockedTab;
+
+  const HiringView({super.key, this.lockedTab});
+
+  @override
+  State<HiringView> createState() => _HiringViewState();
+}
+
+class _HiringViewState extends State<HiringView> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _matches(Map<String, dynamic> item, List<dynamic> fields) {
+    if (_query.isEmpty) return true;
+    final haystack = fields
+        .map((f) => f?.toString() ?? '')
+        .join(' ')
+        .toLowerCase();
+    return haystack.contains(_query);
+  }
+
+  void _onSearchChanged(String value) {
+    setState(() => _query = value.trim().toLowerCase());
+  }
 
   static const _trades = [
     'Brickwork',
@@ -25,6 +235,36 @@ class HiringView extends StatelessWidget {
     'Steel Fixing',
     'Plumbing',
     'Electrical',
+    'Waterproofing',
+    'Flooring',
+    'False Ceiling',
+    'Carpentry',
+    'Welding & Fabrication',
+    'Shuttering',
+    'Concrete Work',
+    'Glazing',
+    'Fire Fighting',
+    'HVAC',
+  ];
+
+  /// Custom trades added by the user while posting work (kept for the session
+  /// so they show up in the picker next time).
+  static final List<String> _customTrades = [];
+
+  /// Role suggestions used by the trade-requirements search.
+  static const _tradeRoles = [
+    'Mason',
+    'Helper',
+    'Carpenter',
+    'Painter',
+    'Plumber',
+    'Electrician',
+    'Steel Fixer',
+    'Bar Bender',
+    'Waterproofing',
+    'Supervisor',
+    'Fitter',
+    'Welder',
   ];
 
   static const _categories = [
@@ -640,20 +880,90 @@ class HiringView extends StatelessWidget {
     final titleCtrl = TextEditingController(
       text: existing?['title']?.toString() ?? '',
     );
-    final locCtrl = TextEditingController(
-      text: existing?['location']?.toString() ?? '',
+    final descCtrl = TextEditingController(
+      text:
+          existing?['description']?.toString() ??
+          existing?['scope']?.toString() ??
+          '',
     );
-    final scopeCtrl = TextEditingController(
-      text: existing?['scope']?.toString() ?? '',
+    final siteNameCtrl = TextEditingController(
+      text:
+          existing?['site']?.toString() ??
+          existing?['siteName']?.toString() ??
+          '',
     );
-    final budgetCtrl = TextEditingController(
-      text: existing?['budget']?.toString() ?? '',
+    final siteLocationCtrl = TextEditingController(
+      text:
+          existing?['siteLocation']?.toString() ??
+          existing?['location']?.toString() ??
+          '',
     );
+    final projectNameCtrl = TextEditingController(
+      text: existing?['projectName']?.toString() ?? '',
+    );
+    final cityCtrl = TextEditingController(
+      text: existing?['city']?.toString() ?? '',
+    );
+    final stateCtrl = TextEditingController(
+      text: existing?['state']?.toString() ?? '',
+    );
+    final siteAddressCtrl = TextEditingController(
+      text: existing?['siteAddress']?.toString() ?? '',
+    );
+
+    // Trade requirements: name field + optional quantity, shown as chips.
+    final tradeReqCtrl = TextEditingController();
+    final reqQtyCtrl = TextEditingController();
+    var reqQuery = '';
+    final requirementChips = <String>[
+      ...(existing?['tradeRequirements']?.toString() ?? '')
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty),
+    ];
+
+    // "Mason 4" -> "Mason" (used to avoid duplicate requirements)
+    String reqName(String chip) =>
+        chip.replaceFirst(RegExp(r'\s+\d+$'), '').trim();
+
+    String buildReqLabel(String name) {
+      final n = name.trim();
+      final qty = int.tryParse(reqQtyCtrl.text.trim());
+      return (qty != null && qty > 0) ? '$n $qty' : n;
+    }
+
+    void addRequirement(String name, StateSetter setSheetState) {
+      final n = name.trim();
+      if (n.isEmpty) return;
+      final label = buildReqLabel(n);
+      setSheetState(() {
+        requirementChips.removeWhere(
+          (c) => reqName(c).toLowerCase() == reqName(label).toLowerCase(),
+        );
+        requirementChips.add(label);
+        tradeReqCtrl.clear();
+        reqQtyCtrl.clear();
+        reqQuery = '';
+      });
+    }
+
+    // Budget is hidden for now; it is also excluded from the payload.
+    // final budgetCtrl = TextEditingController(
+    //   text: existing?['budget']?.toString() ?? '',
+    // );
     final durCtrl = TextEditingController(
       text: existing?['duration']?.toString() ?? '',
     );
-    var trade = existing?['trade']?.toString() ?? 'Brickwork';
-    if (!_trades.contains(trade)) trade = _trades.first;
+    var trade = existing?['trade']?.toString() ?? 'Plaster Work';
+    var posting = false;
+    trade = trade.trim();
+
+    final projectsCtrl = Get.isRegistered<ProjectsController>()
+        ? Get.find<ProjectsController>()
+        : null;
+    final sites = projectsCtrl?.sites ?? const <Map<String, dynamic>>[];
+    final projects = projectsCtrl?.projects ?? const <Map<String, dynamic>>[];
+    var selectedSiteId = existing?['siteId']?.toString() ?? '';
 
     showPortalSheet(
       context,
@@ -662,95 +972,499 @@ class HiringView extends StatelessWidget {
           : 'Edit subcontract work',
       subtitle: 'Brickwork, plaster, paint, tile work and more.',
       builder: (ctx) => StatefulBuilder(
-        builder: (_, setSheetState) => Column(
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: trade,
-              decoration: const InputDecoration(labelText: 'Trade'),
-              items: _trades
-                  .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                  .toList(),
-              onChanged: (v) => setSheetState(() => trade = v ?? trade),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Work title',
-                hintText: 'Brickwork — Block C, floors 4–8',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: locCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Location',
-                hintText: 'Andheri West, Mumbai',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: scopeCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Scope',
-                hintText: 'Quantum, inclusions and material scope…',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: budgetCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Budget (₹)',
-                      hintText: '1850000',
-                    ),
-                  ),
+        builder: (sbCtx, setSheetState) {
+          // All trades the picker can show: built-in + custom + current value.
+          List<String> tradeOptions() {
+            final seen = <String>{};
+            final all = <String>[];
+            for (final t in [..._trades, ..._customTrades, trade]) {
+              final v = t.trim();
+              if (v.isEmpty) continue;
+              if (seen.add(v.toLowerCase())) all.add(v);
+            }
+            return all;
+          }
+
+          // Suggestions for the requirement chips (trades + roles).
+          List<String> requirementSuggestions() {
+            final q = reqQuery.trim().toLowerCase();
+            final taken = requirementChips
+                .map((c) => reqName(c).toLowerCase())
+                .toSet();
+            final seen = <String>{};
+            final out = <String>[];
+            for (final t in [..._trades, ..._customTrades, ..._tradeRoles]) {
+              final key = t.toLowerCase();
+              if (!seen.add(key)) continue;
+              if (taken.contains(key)) continue;
+              if (q.isNotEmpty && !key.contains(q)) continue;
+              out.add(t);
+            }
+            return out.take(q.isEmpty ? 10 : 8).toList();
+          }
+
+          final reqText = tradeReqCtrl.text.trim();
+          final suggestions = requirementSuggestions();
+          final hasExactSuggestion = [
+            ..._trades,
+            ..._customTrades,
+            ..._tradeRoles,
+          ].any((t) => t.toLowerCase() == reqText.toLowerCase());
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Title',
+                  hintText: 'Brickwork — Block C, floors 4–8',
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: durCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Duration',
-                      hintText: '45 days',
-                    ),
-                  ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: descCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  hintText: 'Quantum, inclusions and material scope…',
                 ),
+              ),
+              const SizedBox(height: 10),
+              if (sites.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue:
+                      sites.any((s) => s['id'].toString() == selectedSiteId)
+                      ? selectedSiteId
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Select site',
+                    hintText: 'Auto-fills site details',
+                  ),
+                  items: sites
+                      .map(
+                        (s) => DropdownMenuItem(
+                          value: s['id'].toString(),
+                          child: Text(
+                            (s['name'] ?? 'Site').toString(),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    Map<String, dynamic>? site;
+                    for (final s in sites) {
+                      if (s['id'].toString() == (v ?? '')) {
+                        site = s;
+                        break;
+                      }
+                    }
+                    setSheetState(() {
+                      selectedSiteId = v ?? '';
+                      if (site == null) return;
+                      siteNameCtrl.text = (site['name'] ?? '').toString();
+                      var projectName = (site['projectName'] ?? '').toString();
+                      if (projectName.isEmpty) {
+                        for (final p in projects) {
+                          if (p['id'].toString() ==
+                              (site['projectId'] ?? '').toString()) {
+                            projectName = (p['name'] ?? '').toString();
+                            break;
+                          }
+                        }
+                      }
+                      if (projectName.isNotEmpty) {
+                        projectNameCtrl.text = projectName;
+                      }
+                      final city = (site['city'] ?? '').toString();
+                      if (city.isNotEmpty) cityCtrl.text = city;
+                      final state = (site['state'] ?? '').toString();
+                      if (state.isNotEmpty) stateCtrl.text = state;
+                      final address =
+                          (site['address'] ?? site['location'] ?? '')
+                              .toString();
+                      if (address.isNotEmpty) {
+                        siteAddressCtrl.text = address;
+                        siteLocationCtrl.text = address;
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
               ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () async {
-                  if (titleCtrl.text.trim().isEmpty) return;
-                  final payload = {
-                    'trade': trade,
-                    'title': titleCtrl.text.trim(),
-                    'location': locCtrl.text.trim(),
-                    'scope': scopeCtrl.text.trim(),
-                    'budget': int.tryParse(budgetCtrl.text.trim()) ?? 0,
-                    'duration': durCtrl.text.trim(),
-                  };
-                  Navigator.pop(ctx);
-                  if (existing == null) {
-                    await ctrl.createWorkPost(payload);
-                  } else {
-                    await ctrl.updateWorkPost(
-                      existing['id'].toString(),
-                      payload,
-                    );
-                  }
-                },
-                child: Text(existing == null ? 'Post work' : 'Save changes'),
+              TextField(
+                controller: siteNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Site',
+                  hintText: 'Block C — Andheri site',
+                ),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: projectNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Project name',
+                  hintText: 'Skyline Residency',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: siteLocationCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Site location',
+                  hintText: 'Andheri West, Mumbai',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: cityCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'City',
+                        hintText: 'Mumbai',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: stateCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'State',
+                        hintText: 'Maharashtra',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: siteAddressCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Site address',
+                  hintText: 'Plot 12, SV Road, Andheri West',
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // ── Primary trade: searchable list + custom entry ────────────
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () async {
+                  final picked = await showModalBottomSheet<String>(
+                    context: sbCtx,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    backgroundColor: Colors.white,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(20),
+                      ),
+                    ),
+                    builder: (_) => _TradePickerSheet(
+                      title: 'Select primary trade',
+                      options: tradeOptions(),
+                      selected: trade,
+                    ),
+                  );
+                  final value = picked?.trim() ?? '';
+                  if (value.isEmpty) return;
+                  setSheetState(() {
+                    trade = value;
+                    final known = [
+                      ..._trades,
+                      ..._customTrades,
+                    ].any((t) => t.toLowerCase() == value.toLowerCase());
+                    if (!known) _customTrades.add(value);
+                  });
+                },
+                child: InputDecorator(
+                  isEmpty: false,
+                  decoration: InputDecoration(
+                    labelText: 'Primary trade',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    prefixIcon: const Icon(Icons.handyman_outlined, size: 20),
+                    suffixIcon: const Icon(Icons.search_rounded, size: 20),
+                  ),
+                  child: trade.isEmpty
+                      ? const Text(
+                          'Tap to search or add a custom trade',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: AppColors.textMuted,
+                          ),
+                        )
+                      : Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primarySoft,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: AppColors.primaryBorder,
+                              ),
+                            ),
+                            child: Text(
+                              trade,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // ── Trade requirements: chips ────────────────────────────────
+              Row(
+                children: [
+                  const Text(
+                    'Trade requirements',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.dark,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${requirementChips.length} added',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: tradeReqCtrl,
+                      textInputAction: TextInputAction.done,
+                      onChanged: (v) => setSheetState(() => reqQuery = v),
+                      onSubmitted: (v) => addRequirement(v, setSheetState),
+                      decoration: const InputDecoration(
+                        labelText: 'Search or add a trade / role',
+                        hintText: 'Mason, Helper, custom…',
+                        prefixIcon: Icon(Icons.search_rounded, size: 20),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 70,
+                    child: TextField(
+                      controller: reqQtyCtrl,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) =>
+                          addRequirement(tradeReqCtrl.text, setSheetState),
+                      decoration: const InputDecoration(
+                        labelText: 'Qty',
+                        hintText: '4',
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Add requirement',
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    onPressed: () =>
+                        addRequirement(tradeReqCtrl.text, setSheetState),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // Tap a suggestion to add it as a chip straight away.
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (reqText.isNotEmpty && !hasExactSuggestion)
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.add_circle_outline_rounded,
+                        size: 16,
+                        color: AppColors.primary,
+                      ),
+                      label: Text(
+                        'Add “$reqText”',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      side: const BorderSide(color: AppColors.primary),
+                      backgroundColor: Colors.white,
+                      onPressed: () => addRequirement(reqText, setSheetState),
+                    ),
+                  ...suggestions.map(
+                    (t) => ActionChip(
+                      label: Text(t, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => addRequirement(t, setSheetState),
+                    ),
+                  ),
+                ],
+              ),
+              if (requirementChips.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: requirementChips
+                      .map(
+                        (c) => InputChip(
+                          label: Text(
+                            c,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primaryDark,
+                            ),
+                          ),
+                          deleteIcon: const Icon(Icons.close, size: 16),
+                          backgroundColor: AppColors.primarySoft,
+                          side: BorderSide(color: AppColors.primaryBorder),
+                          onDeleted: () =>
+                              setSheetState(() => requirementChips.remove(c)),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ] else
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'No requirements added yet. Tap a suggestion or type your own.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              // Budget is hidden for now.
+              // Row(
+              //   children: [
+              //     Expanded(
+              //       child: TextField(
+              //         controller: budgetCtrl,
+              //         keyboardType: TextInputType.number,
+              //         decoration: const InputDecoration(
+              //           labelText: 'Budget (₹)',
+              //           hintText: '1850000',
+              //         ),
+              //       ),
+              //     ),
+              //     const SizedBox(width: 10),
+              //     Expanded(
+              //       child: TextField(
+              //         controller: durCtrl,
+              //         decoration: const InputDecoration(
+              //           labelText: 'Duration',
+              //           hintText: '45 days',
+              //         ),
+              //       ),
+              //     ),
+              //   ],
+              // ),
+              TextField(
+                controller: durCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Duration',
+                  hintText: '45 days',
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: posting
+                      ? null
+                      : () async {
+                          if (titleCtrl.text.trim().isEmpty) return;
+                          final pending = tradeReqCtrl.text.trim();
+                          final payload = <String, dynamic>{
+                            'trade': trade,
+                            'title': titleCtrl.text.trim(),
+                            'description': descCtrl.text.trim(),
+                            'scope': descCtrl.text.trim(),
+                            'siteId': selectedSiteId.isEmpty
+                                ? null
+                                : selectedSiteId,
+                            'site': siteNameCtrl.text.trim(),
+                            'siteLocation': siteLocationCtrl.text.trim(),
+                            'location': siteLocationCtrl.text.trim(),
+                            'projectName': projectNameCtrl.text.trim(),
+                            'city': cityCtrl.text.trim(),
+                            'state': stateCtrl.text.trim(),
+                            'siteAddress': siteAddressCtrl.text.trim(),
+                            'tradeRequirements': [
+                              ...requirementChips,
+                              // include anything typed but not yet added
+                              if (pending.isNotEmpty) buildReqLabel(pending),
+                            ].join(', '),
+                            // Budget is hidden for now.
+                            // 'budget': int.tryParse(budgetCtrl.text.trim()) ?? 0,
+                            'duration': durCtrl.text.trim(),
+                          };
+                          setSheetState(() => posting = true);
+                          try {
+                            if (existing == null) {
+                              await ctrl.createWorkPost(payload);
+                            } else {
+                              await ctrl.updateWorkPost(
+                                existing['id'].toString(),
+                                payload,
+                              );
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } catch (e) {
+                            if (!ctx.mounted) return;
+                            setSheetState(() => posting = false);
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not save work post: $e'),
+                              ),
+                            );
+                          }
+                        },
+                  child: posting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(existing == null ? 'Post work' : 'Save changes'),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -888,7 +1602,17 @@ class HiringView extends StatelessWidget {
     final chatCtrl = Get.find<ChatController>();
 
     return Obx(() {
-      final tab = ctrl.selectedTab.value;
+      final locked = widget.lockedTab;
+      // Read the observables unconditionally so this Obx always has a
+      // subscription, including when the tab is locked by a role.
+      final selectedTab = ctrl.selectedTab.value;
+      final statusCounts = ctrl.jobStatusCounts;
+      final statusLoading = ctrl.jobStatusLoading.value;
+      final active = statusCounts['active'] ?? 0;
+      final closed = statusCounts['closed'] ?? 0;
+      final draft = statusCounts['draft'] ?? 0;
+      final pendingApplications = ctrl.pendingApplicationsCount;
+      final tab = locked ?? selectedTab;
       final threads = ctrl.shortlistedAndHiredThreads;
 
       return Scaffold(
@@ -906,45 +1630,37 @@ class HiringView extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Obx(() {
-                              final titles = ['Jobs', 'Subcontract', 'Chats'];
-                              return Text(
-                                titles[ctrl.selectedTab.value.clamp(0, 2)],
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.dark,
-                                ),
-                              );
-                            }),
+                            Text(
+                              locked == 0
+                                  ? 'Job Seeker'
+                                  : locked == 1
+                                  ? 'Subcontractor'
+                                  : const ['Jobs', 'Subcontract', 'Chats'][tab
+                                        .clamp(0, 2)],
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.dark,
+                              ),
+                            ),
 
                             // Only on the Jobs tab
                             if (tab == 0)
-                              Obx(() {
-                                final active =
-                                    ctrl.jobStatusCounts['active'] ?? 0;
-                                final closed =
-                                    ctrl.jobStatusCounts['closed'] ?? 0;
-                                final draft =
-                                    ctrl.jobStatusCounts['draft'] ?? 0;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '$active active · $draft draft · $closed closed'
-                                      '${ctrl.pendingApplicationsCount > 0 ? ' · ${ctrl.pendingApplicationsCount} new application${ctrl.pendingApplicationsCount == 1 ? '' : 's'}' : ''}',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: AppColors.textMuted,
-                                      ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$active active · $draft draft · $closed closed'
+                                    '${pendingApplications > 0 ? ' · $pendingApplications new application${pendingApplications == 1 ? '' : 's'}' : ''}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.textMuted,
                                     ),
-                                    if (ctrl.jobStatusLoading.value)
-                                      const LinearProgressIndicator(
-                                        minHeight: 2,
-                                      ),
-                                  ],
-                                );
-                              }),
+                                  ),
+                                  if (statusLoading)
+                                    const LinearProgressIndicator(minHeight: 2),
+                                ],
+                              ),
                           ],
                         ),
                       ),
@@ -962,7 +1678,7 @@ class HiringView extends StatelessWidget {
 
                               Get.to(() => const PostJobView());
                             } else {
-                              _showSubcontractCreateChoice(context, ctrl);
+                              _openPostWorkSheet(context, ctrl);
                             }
                           },
                           icon: const Icon(Icons.add_rounded, size: 18),
@@ -970,29 +1686,67 @@ class HiringView extends StatelessWidget {
                         ),
                     ],
                   ),
+                  if (locked == null) ...[
+                    const SizedBox(height: 10),
+                    Obx(() {
+                      final totalJobs =
+                          ctrl.jobStatusCounts['total'] ?? ctrl.jobs.length;
+                      return SegmentedBar<int>(
+                        value: tab,
+                        onChanged: (v) {
+                          ctrl.selectedTab.value = v;
+                          if (v != 2) ctrl.refreshApplications();
+                        },
+                        options: [
+                          (0, 'Jobs ($totalJobs)'),
+                          (
+                            1,
+                            'Subcontract (${ctrl.workPosts.length + tenderCtrl.tenders.length})',
+                          ),
+                          (
+                            2,
+                            'Chats (${threads.length + chatCtrl.conversations.length})',
+                          ),
+                        ],
+                      );
+                    }),
+                  ],
                   const SizedBox(height: 10),
-                  Obx(() {
-                    final totalJobs =
-                        ctrl.jobStatusCounts['total'] ?? ctrl.jobs.length;
-                    return SegmentedBar<int>(
-                      value: tab,
-                      onChanged: (v) {
-                        ctrl.selectedTab.value = v;
-                        if (v != 2) ctrl.refreshApplications();
-                      },
-                      options: [
-                        (0, 'Jobs ($totalJobs)'),
-                        (
-                          1,
-                          'Subcontract (${ctrl.workPosts.length + tenderCtrl.tenders.length})',
-                        ),
-                        (
-                          2,
-                          'Chats (${threads.length + chatCtrl.conversations.length})',
-                        ),
-                      ],
-                    );
-                  }),
+                  TextField(
+                    controller: _searchCtrl,
+                    onChanged: _onSearchChanged,
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: tab == 0
+                          ? 'Search jobs, location, skills…'
+                          : tab == 1
+                          ? 'Search subcontract work…'
+                          : 'Search chats by name…',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                _onSearchChanged('');
+                              },
+                            ),
+                      filled: true,
+                      fillColor: AppColors.background,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1018,74 +1772,36 @@ class HiringView extends StatelessWidget {
     });
   }
 
-  void _showSubcontractCreateChoice(
-    BuildContext context,
-    HiringController ctrl,
-  ) {
-    showPortalSheet(
-      context,
-      title: 'Post subcontract work',
-      subtitle: 'Choose posting type',
-      builder: (ctx) => Column(
-        children: [
-          ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: const BorderSide(color: AppColors.border),
-            ),
-            leading: const CircleAvatar(
-              backgroundColor: AppColors.primarySoft,
-              child: Icon(Icons.handyman_rounded, color: AppColors.primary),
-            ),
-            title: const Text(
-              'Subcontract Trade Work',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'Brickwork, plaster, paint, tile, steel fixing',
-            ),
-            onTap: () {
-              Navigator.pop(ctx);
-              _openPostWorkSheet(context, ctrl);
-            },
-          ),
-          const SizedBox(height: 10),
-          ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: const BorderSide(color: AppColors.border),
-            ),
-            leading: const CircleAvatar(
-              backgroundColor: AppColors.infoSoft,
-              child: Icon(Icons.assignment_outlined, color: AppColors.info),
-            ),
-            title: const Text(
-              'Formal Tender / Work Package',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'Multi-trade tender with BOQ & bid award workflow',
-            ),
-            onTap: () {
-              Navigator.pop(ctx);
-              CreateEditTenderSheet.show();
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   // ───────────────────────── JOBS TAB ─────────────────────────
   Widget _buildJobsTab(BuildContext context, HiringController ctrl) {
-    if (ctrl.jobs.isEmpty) {
+    final jobs = ctrl.jobs
+        .where(
+          (j) => _matches(j, [
+            j['title'],
+            j['location'],
+            j['description'],
+            j['category'],
+            j['type'],
+            j['employmentType'],
+            j['skills'],
+          ]),
+        )
+        .toList();
+
+    if (jobs.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(14),
-        children: const [
+        children: [
           PortalEmptyState(
-            icon: Icons.work_outline_rounded,
-            title: 'No job postings',
-            subtitle: 'Post a role to start receiving applications.',
+            icon: _query.isEmpty
+                ? Icons.work_outline_rounded
+                : Icons.search_off_rounded,
+            title: _query.isEmpty
+                ? 'No job postings'
+                : 'No jobs match “${_searchCtrl.text.trim()}”',
+            subtitle: _query.isEmpty
+                ? 'Post a role to start receiving applications.'
+                : 'Try a different title, location or skill.',
           ),
         ],
       );
@@ -1093,9 +1809,9 @@ class HiringView extends StatelessWidget {
 
     return ListView.builder(
       padding: const EdgeInsets.all(14),
-      itemCount: ctrl.jobs.length,
+      itemCount: jobs.length,
       itemBuilder: (_, i) {
-        final j = ctrl.jobs[i];
+        final j = jobs[i];
         final jid = j['id'].toString();
         final apps = ctrl.applicantsForJob(jid);
         final shortlisted = apps
@@ -1251,6 +1967,27 @@ class HiringView extends StatelessWidget {
     HiringController ctrl,
     TenderController tenderCtrl,
   ) {
+    final posts = ctrl.workPosts
+        .where(
+          (w) => _matches(w, [
+            w['title'],
+            w['trade'],
+            w['location'],
+            w['siteLocation'],
+            w['site'],
+            w['siteName'],
+            w['projectName'],
+            w['city'],
+            w['state'],
+            w['siteAddress'],
+            w['tradeRequirements'],
+            w['description'],
+            w['scope'],
+            w['duration'],
+          ]),
+        )
+        .toList();
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -1263,21 +2000,41 @@ class HiringView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (ctrl.workPosts.isEmpty)
-          const PortalEmptyState(
-            icon: Icons.handyman_outlined,
-            title: 'No subcontract work posted',
-            subtitle:
-                'Post brickwork, plaster, paint or tile work to find contractors.',
+        if (posts.isEmpty)
+          PortalEmptyState(
+            icon: _query.isEmpty
+                ? Icons.handyman_outlined
+                : Icons.search_off_rounded,
+            title: _query.isEmpty
+                ? 'No subcontract work posted'
+                : 'No subcontract work matches “${_searchCtrl.text.trim()}”',
+            subtitle: _query.isEmpty
+                ? 'Post brickwork, plaster, paint or tile work to find contractors.'
+                : 'Try a different trade, title or location.',
           )
         else
-          ...ctrl.workPosts.map((w) {
+          ...posts.map((w) {
             final wid = w['id'].toString();
             final apps = ctrl.applicationsForWork(wid);
             final shortlisted = apps
                 .where((a) => a['status'] == 'shortlisted')
                 .length;
             final active = w['active'] == true;
+            final location = (w['siteLocation'] ?? w['location'] ?? '')
+                .toString();
+            final siteMeta =
+                [
+                      w['projectName'],
+                      w['site'] ?? w['siteName'],
+                      w['city'],
+                      w['state'],
+                    ]
+                    .map((e) => e?.toString() ?? '')
+                    .where((e) => e.isNotEmpty)
+                    .join(' · ');
+            final description = (w['description'] ?? w['scope'] ?? '')
+                .toString();
+            final tradeRequirements = (w['tradeRequirements'] ?? '').toString();
 
             return Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -1310,12 +2067,23 @@ class HiringView extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              (w['location'] ?? '').toString(),
+                              location,
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 color: AppColors.textMuted,
                               ),
                             ),
+                            if (siteMeta.isNotEmpty)
+                              Text(
+                                siteMeta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1344,7 +2112,7 @@ class HiringView extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    (w['scope'] ?? '').toString(),
+                    description,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1352,6 +2120,42 @@ class HiringView extends StatelessWidget {
                       color: AppColors.textSecondary,
                     ),
                   ),
+                  if (tradeRequirements.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    // Requirements shown as chips, matching the post form.
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: tradeRequirements
+                          .split(',')
+                          .map((e) => e.trim())
+                          .where((e) => e.isNotEmpty)
+                          .map(
+                            (e) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primarySoft,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.primaryBorder,
+                                ),
+                              ),
+                              child: Text(
+                                e,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.primaryDark,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     '${AppFormatters.compactInr((w['budget'] as num?) ?? 0)} · ${w['duration']} · ${apps.length} applications · $shortlisted shortlisted',
@@ -1370,7 +2174,7 @@ class HiringView extends StatelessWidget {
                           title: (w['title'] ?? '').toString(),
                           badge: (w['trade'] ?? '').toString(),
                           meta: [
-                            (w['location'] ?? '').toString(),
+                            location,
                             AppFormatters.compactInr(
                               (w['budget'] as num?) ?? 0,
                             ),
@@ -1378,7 +2182,7 @@ class HiringView extends StatelessWidget {
                           ],
                           postedAt: (w['postedAt'] ?? '').toString(),
                           descriptionLabel: 'Scope of work',
-                          description: (w['scope'] ?? '').toString(),
+                          description: description,
                           closed: w['active'] != true,
                           onToggleStatus: () => ctrl.toggleWorkPostStatus(wid),
                           getApplicants: () => ctrl
@@ -1423,15 +2227,27 @@ class HiringView extends StatelessWidget {
     ChatController chatCtrl,
     List<Map<String, dynamic>> threads,
   ) {
-    if (threads.isEmpty && chatCtrl.conversations.isEmpty) {
+    final filteredThreads = threads
+        .where((t) => _matches(t, [t['name'], t['headline'], t['status']]))
+        .toList();
+    final filteredConversations = chatCtrl.conversations
+        .where((c) => _matches(c, [c['name'], c['lastMessage']]))
+        .toList();
+
+    if (filteredThreads.isEmpty && filteredConversations.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(14),
-        children: const [
+        children: [
           PortalEmptyState(
-            icon: Icons.chat_bubble_outline_rounded,
-            title: 'No chats yet',
-            subtitle:
-                'Shortlist an applicant or start a subcontractor conversation.',
+            icon: _query.isEmpty
+                ? Icons.chat_bubble_outline_rounded
+                : Icons.search_off_rounded,
+            title: _query.isEmpty
+                ? 'No chats yet'
+                : 'No chats match “${_searchCtrl.text.trim()}”',
+            subtitle: _query.isEmpty
+                ? 'Shortlist an applicant or start a subcontractor conversation.'
+                : 'Try a different name or message.',
           ),
         ],
       );
@@ -1440,7 +2256,7 @@ class HiringView extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        if (threads.isNotEmpty) ...[
+        if (filteredThreads.isNotEmpty) ...[
           const Text(
             'SHORTLISTED & HIRED APPLICANTS',
             style: TextStyle(
@@ -1450,7 +2266,7 @@ class HiringView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          ...threads.map((t) {
+          ...filteredThreads.map((t) {
             final st = t['status'].toString();
             return InkWell(
               onTap: () => _openApplicantChat(context, ctrl, t),
@@ -1517,7 +2333,7 @@ class HiringView extends StatelessWidget {
             );
           }),
         ],
-        if (chatCtrl.conversations.isNotEmpty) ...[
+        if (filteredConversations.isNotEmpty) ...[
           const SizedBox(height: 10),
           const Text(
             'SUBCONTRACTOR CONVERSATIONS',
@@ -1528,7 +2344,7 @@ class HiringView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          ...chatCtrl.conversations.map((c) {
+          ...filteredConversations.map((c) {
             final cid = (c['id'] ?? '').toString();
             final name = (c['name'] ?? 'Subcontractor').toString();
             final unread = (c['unreadCount'] as num?)?.toInt() ?? 0;
