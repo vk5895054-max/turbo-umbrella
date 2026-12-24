@@ -22,7 +22,7 @@ class _PostJobViewState extends State<PostJobView> {
     'Technicians',
   ];
   static const employmentTypes = ['Full-time', 'Part-time', 'Contract'];
-  static const statuses = ['published','draft'];
+  static const statuses = ['published', 'draft'];
 
   static const predefinedSkills = [
     'Brickwork',
@@ -129,6 +129,7 @@ class _PostJobViewState extends State<PostJobView> {
   String status = 'published';
   String jobType = '';
   String roleType = '';
+  String targetRole = 'job_seeker'; // job_seeker | subcontractor | both
 
   bool generating = false;
   bool saving = false;
@@ -160,7 +161,17 @@ class _PostJobViewState extends State<PostJobView> {
     if (statuses.contains(t('status'))) status = t('status');
     if (jobTypeOptions.contains(t('jobType'))) jobType = t('jobType');
     if (roleTypes.contains(t('type'))) roleType = t('type');
+    final tr = t('targetRole');
+    if (['job_seeker', 'subcontractor', 'both'].contains(tr)) {
+      targetRole = tr;
+    }
   }
+
+  String _targetRoleLabel(String v) => switch (v) {
+    'subcontractor' => 'Subcontractors',
+    'both' => 'Both',
+    _ => 'Job Seekers',
+  };
 
   @override
   void dispose() {
@@ -285,6 +296,7 @@ class _PostJobViewState extends State<PostJobView> {
       'jobType': jobType.isEmpty ? null : jobType,
       'type': roleType.isEmpty ? null : roleType,
       'experienceRequired': nz(expReqCtrl),
+      'targetRole': targetRole,
       'status': status,
     }..removeWhere((k, v) => v == null || (v is List && v.isEmpty));
 
@@ -592,6 +604,18 @@ class _PostJobViewState extends State<PostJobView> {
                 current: status,
                 labelOf: prettyLabel,
                 onPicked: (v) => status = v,
+              ),
+            ),
+            const SizedBox(height: 12),
+            PickerField(
+              label: 'Posting for',
+              value: _targetRoleLabel(targetRole),
+              onTap: () => _pickSingle(
+                title: 'Posting for',
+                options: const ['job_seeker', 'subcontractor', 'both'],
+                current: targetRole,
+                labelOf: _targetRoleLabel,
+                onPicked: (v) => targetRole = v,
               ),
             ),
             const SizedBox(height: 22),

@@ -1698,14 +1698,15 @@ class _HiringViewState extends State<HiringView> {
                           if (v != 2) ctrl.refreshApplications();
                         },
                         options: [
-                          (0, 'Jobs ($totalJobs)'),
+                          (0, 'JOBS'),
                           (
                             1,
-                            'Subcontract (${ctrl.workPosts.length + tenderCtrl.tenders.length})',
+                            // 'Subcontract',
+                            'SUBCONTRACTOR',
                           ),
                           (
                             2,
-                            'Chats (${threads.length + chatCtrl.conversations.length})',
+                            'CHATS',
                           ),
                         ],
                       );
